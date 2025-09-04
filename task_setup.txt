@@ -1,0 +1,38 @@
+# Task: Setup Backend Environment
+# Date: August 22, 2025
+# Priority: 1
+# Description: Prepare the development environment for the backend server to manage the Bike Riding App's user authentication and library feature.
+
+## Objective
+Set up a Node.js backend with Express to act as an intermediary between the frontend and Supabase, ensuring a working local server for future API development.
+
+## Steps
+1. **Install Node.js**
+   - Download and install Node.js (version 18.x or later) from nodejs.org.
+   - Verify installation: Open terminal, type `node -v` and `npm -v` to check versions.
+
+3. **Initialize Node.js Project**
+   - In the terminal (inside `backend`), run `npm init -y` to create `package.json`.
+   - This sets up a basic Node.js project.
+
+4. **Install Dependencies**
+   - Run `npm install express @supabase/supabase-js dotenv cors` to add required packages:
+     - `express`: For the server.
+     - `@supabase/supabase-js`: To connect to Supabase.
+     - `dotenv`: To manage environment variables.
+     - `cors`: To allow frontend requests.
+
+5. **Create Basic Server File**
+   - Create `index.js` in the `backend` folder.
+   - Add this code:
+     ```javascript
+     const express = require('express');
+     const app = express();
+     const port = 3000;
+
+     app.use(express.json());
+     app.use(cors());
+
+     app.listen(port, () => {
+       console.log(`Server running on port ${port}`);
+     });

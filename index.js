@@ -1,0 +1,1606 @@
+const express = require('express');
+const cors = require('cors');
+const { createClient } = require('@supabase/supabase-js');
+require('dotenv').config();
+
+const app = express();
+const port = process.env.PORT || 3000;
+
+// Middleware
+app.use(express.json());
+app.use(cors());
+
+// Initialize Supabase client with service role key for admin access
+const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+
+// Health check endpoint
+app.get('/health', (req, res) => {
+  res.json({ status: 'ok', message: 'Server is running' });
+});
+
+// Mobile-specific OAuth signin route
+app.post('/auth/mobile/signin', async (req, res) => {
+  try {
+    const { provider, redirect_uri, platform } = req.body;
+    console.log('[MOBILE OAUTH] Signin request:', { provider, redirect_uri, platform });
+    
+    // IMPORTANT: Google needs an HTTP/HTTPS URL, not a deep link!
+    // We send the callback URL to Google, then redirect to deep link after processing
+    const googleRedirectUri = process.env.NODE_ENV === 'production'
+      ? `${process.env.HEROKU_APP_URL}/auth/mobile/callback`
+      : 'https://7477b4c1d1b3.ngrok-free.app/auth/mobile/callback';
+    console.log('[MOBILE OAUTH] Sending to Google:', googleRedirectUri);
+    
+    const { data, error } = await supabase.auth.signInWithOAuth({
+      provider: provider,
+      options: {
+        redirectTo: googleRedirectUri, // Send ngrok URL to Google
+        queryParams: {
+          access_type: 'offline',
+          prompt: 'consent'
+        }
+      }
+    });
+    
+    if (error) {
+      console.log('[MOBILE OAUTH] Supabase error:', error);
+      res.status(400).json({ error: error.message });
+      return;
+    }
+    
+    console.log('[MOBILE OAUTH] OAuth URL generated:', data.url);
+    res.json({ url: data.url });
+    
+  } catch (error) {
+    console.error('[MOBILE OAUTH] Signin error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Mobile callback handler - redirects to deep link after processing OAuth
+app.get('/auth/mobile/callback', async (req, res) => {
+  try {
+    console.log('[MOBILE OAUTH] Callback received - Full request:', {
+      query: req.query,
+      url: req.url,
+      method: req.method,
+      headers: req.headers
+    });
+    const { code, error } = req.query;
+    
+    if (error) {
+      console.log('[MOBILE OAUTH] OAuth error:', error);
+      // Redirect to deep link with error
+      const errorMsg = encodeURIComponent(error);
+      const deepLinkUrl = `yarkib://oauth/callback?error=${errorMsg}`;
+      
+      console.log('[MOBILE OAUTH] Redirecting to deep link with error:', deepLinkUrl);
+      res.redirect(deepLinkUrl);
+      return;
+    }
+    
+    if (!code) {
+      console.log('[MOBILE OAUTH] No authorization code received');
+      // Redirect to deep link with error
+      const errorMsg = encodeURIComponent('No authorization code received');
+      const deepLinkUrl = `yarkib://oauth/callback?error=${errorMsg}`;
+      
+      console.log('[MOBILE OAUTH] Redirecting to deep link with error:', deepLinkUrl);
+      res.redirect(deepLinkUrl);
+      return;
+    }
+    
+    console.log('[MOBILE OAUTH] Exchanging code for session...');
+    
+    // Exchange code for session using Supabase
+    const { data, error: supabaseError } = await supabase.auth.exchangeCodeForSession(code);
+    
+    if (supabaseError) {
+      console.log('[MOBILE OAUTH] Supabase error:', supabaseError);
+      // Redirect to deep link with error
+      const errorMsg = encodeURIComponent(supabaseError.message);
+      const deepLinkUrl = `yarkib://oauth/callback?error=${errorMsg}`;
+      
+      console.log('[MOBILE OAUTH] Redirecting to deep link with error:', deepLinkUrl);
+      res.redirect(deepLinkUrl);
+      return;
+    }
+    
+    if (data.session) {
+      console.log('[MOBILE OAUTH] Session created successfully');
+      
+      // Redirect to deep link with session data
+      const sessionData = encodeURIComponent(JSON.stringify(data.session));
+      const deepLinkUrl = `yarkib://oauth/callback?session=${sessionData}`;
+      
+      console.log('[MOBILE OAUTH] Redirecting to deep link:', deepLinkUrl);
+      res.redirect(deepLinkUrl);
+    } else {
+      console.log('[MOBILE OAUTH] No session data received');
+      // Redirect to deep link with error
+      const errorMsg = encodeURIComponent('No session data received');
+      const deepLinkUrl = `yarkib://oauth/callback?error=${errorMsg}`;
+      
+      console.log('[MOBILE OAUTH] Redirecting to deep link with error:', deepLinkUrl);
+      res.redirect(deepLinkUrl);
+    }
+    
+  } catch (error) {
+    console.error('[MOBILE OAUTH] Callback error:', error);
+    // Redirect to deep link with error
+    const errorMsg = encodeURIComponent(error.message);
+    const deepLinkUrl = `yarkib://oauth/callback?error=${errorMsg}`;
+    
+    console.log('[MOBILE OAUTH] Redirecting to deep link with error:', deepLinkUrl);
+    res.redirect(deepLinkUrl);
+  }
+});
+
+// Authentication endpoints
+app.post('/auth/signin', async (req, res) => {
+  console.log('🔑 OAuth SignIn Request:', req.body);
+  const { provider, redirect_uri, platform } = req.body;
+  if (!['google', 'apple'].includes(provider)) {
+    console.log('❌ OAuth Error: Invalid provider', provider);
+    return res.status(400).json({ error: 'Invalid provider' });
+  }
+  
+  try {
+    console.log('🔐 Attempting OAuth sign in with provider:', provider);
+    
+    let defaultRedirect;
+    
+    // Detect if request is from mobile
+    if (platform === 'mobile') {
+      defaultRedirect = process.env.NODE_ENV === 'production'
+        ? `${process.env.HEROKU_APP_URL}/auth/mobile/callback`
+        : 'https://7477b4c1d1b3.ngrok-free.app/auth/mobile/callback';
+    } else {
+      defaultRedirect = process.env.NODE_ENV === 'production'
+        ? `${process.env.HEROKU_APP_URL}/auth/callback`
+        : 'https://7477b4c1d1b3.ngrok-free.app/auth/callback';
+    }
+    
+    const { data, error } = await supabase.auth.signInWithOAuth({
+      provider,
+      options: { 
+        redirectTo: redirect_uri || defaultRedirect,
+        queryParams: {
+          access_type: 'offline',
+          prompt: 'consent',
+        }
+      }
+    });
+    
+    if (error) {
+      console.log('❌ OAuth Error:', error);
+      throw error;
+    }
+    console.log('✅ OAuth URL generated:', data.url ? 'URL generated' : 'No URL');
+    res.json(data);
+  } catch (error) {
+    console.log('❌ OAuth Error:', error.message);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Email registration endpoint
+app.post('/auth/email/signup', async (req, res) => {
+  console.log('📧 Email Signup Request:', req.body);
+  const { email, password, name, date_of_birth, fuel_capacity_km } = req.body;
+  
+  if (!email || !password || !name) {
+    console.log('❌ Email Signup Error: Missing required fields');
+    return res.status(400).json({ error: 'Email, password and name are required' });
+  }
+  
+  try {
+    console.log('🔐 Attempting to create user with Supabase Auth');
+    // Create user with Supabase Auth
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        data: { name }
+      }
+    });
+    
+    if (error) {
+      console.log('❌ Supabase Auth Error:', error);
+      throw error;
+    }
+    
+    console.log('✅ Supabase Auth Success:', data.user ? data.user.id : 'No user data');
+    
+    // Add additional user data to users table
+    if (data.user) {
+      console.log('📝 Adding user data to users table');
+      await supabase.from('users').insert({
+        email: data.user.email,
+        provider: 'email',
+        provider_id: data.user.id,
+        name,
+        date_of_birth,
+        fuel_capacity_km
+      });
+      console.log('✅ User data added to users table');
+    }
+    
+    console.log('🎉 Email registration complete for:', email);
+    res.json({ 
+      message: 'Registration successful. Please check your email to confirm your account.',
+      user: data.user
+    });
+  } catch (error) {
+    console.log('❌ Email Signup Error:', error.message);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Email login endpoint
+app.post('/auth/email/login', async (req, res) => {
+  console.log('📧 Email Login Request:', req.body);
+  const { email, password } = req.body;
+  
+  if (!email || !password) {
+    console.log('❌ Email Login Error: Missing email or password');
+    return res.status(400).json({ error: 'Email and password are required' });
+  }
+  
+  try {
+    console.log('🔐 Attempting to sign in with email and password');
+    // Sign in with email and password
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email,
+      password
+    });
+    
+    if (error) {
+      console.log('❌ Supabase Auth Login Error:', error);
+      throw error;
+    }
+    
+    console.log('✅ Supabase Auth Login Success for user:', data.user.id);
+    
+    // Get user data from users table
+    console.log('📝 Fetching user data from users table');
+    const { data: userData, error: userError } = await supabase
+      .from('users')
+      .select('*')
+      .eq('provider_id', data.user.id)
+      .single();
+    
+    if (userError && userError.code !== 'PGRST116') { // PGRST116 is "no rows returned" error
+      console.log('❌ Error fetching user data:', userError);
+      throw userError;
+    }
+    
+    const session = {
+      access_token: data.session.access_token,
+      refresh_token: data.session.refresh_token,
+      user: {
+        ...data.user,
+        user_metadata: userData || {}
+      }
+    };
+    
+    console.log('🎉 Email login complete for:', email);
+    res.json({ 
+      message: 'Login successful',
+      session
+    });
+  } catch (error) {
+    console.log('❌ Email Login Error:', error.message);
+    res.status(401).json({ error: error.message });
+  }
+});
+
+// Add these endpoints before the "Start server" line
+
+// Get current user info
+app.get('/auth/user', async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({ error: 'Missing or invalid authorization header' });
+    }
+    
+    const token = authHeader.substring(7); // Remove 'Bearer ' prefix
+    const { data: { user }, error } = await supabase.auth.getUser(token);
+    
+    if (error) throw error;
+    res.json({ user });
+  } catch (error) {
+    res.status(401).json({ error: error.message });
+  }
+});
+
+// Handle OAuth callback with hash fragments
+app.post('/auth/callback', async (req, res) => {
+  console.log('🔄 OAuth Callback Request:', req.body);
+  const { access_token, refresh_token } = req.body;
+  
+  try {
+    if (!access_token || !refresh_token) {
+      console.log('❌ OAuth Callback Error: Missing tokens');
+      return res.status(400).json({ error: 'Missing tokens' });
+    }
+    
+    console.log('🔍 Getting user info from access token');
+    // Get user info using the access token
+    const { data: { user }, error: userError } = await supabase.auth.getUser(access_token);
+    if (userError) {
+      console.log('❌ User Info Error:', userError);
+      throw userError;
+    }
+    
+    console.log('✅ User info retrieved:', user.id);
+    const session = {
+      access_token,
+      refresh_token,
+      user
+    };
+    
+    console.log('🔍 Checking if user exists in users table');
+    const { data: userData, error: userError2 } = await supabase
+      .from('users')
+      .select('id')
+      .eq('provider_id', user.id)
+      .single();
+      
+    if (userError2 || !userData) {
+      console.log('ℹ️ New OAuth user, requires signup');
+      // New user, switch to signup logic
+      res.json({ message: 'New user', session, requiresSignup: true });
+    } else {
+      console.log('✅ Existing user, login successful');
+      res.json({ message: 'Logged in', session });
+    }
+  } catch (error) {
+    console.log('❌ OAuth Callback Error:', error.message);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Serve the callback HTML page
+app.get('/auth/callback', (req, res) => {
+  res.send(`
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <title>OAuth Callback</title>
+    </head>
+    <body>
+        <script>
+            // Extract tokens from URL hash
+            const hash = window.location.hash.substring(1);
+            const params = new URLSearchParams(hash);
+            
+            const access_token = params.get('access_token');
+            const refresh_token = params.get('refresh_token');
+            
+            if (access_token && refresh_token) {
+                // Send tokens to backend
+                fetch('/auth/callback', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        access_token,
+                        refresh_token
+                    })
+                })
+                .then(response => response.json())
+                .then(data => {
+                    console.log('Authentication successful:', data);
+                    // Store session in localStorage
+                    localStorage.setItem('session', JSON.stringify(data.session));
+                    
+                    if (data.requiresSignup) {
+                        // Redirect to signup page
+                        window.location.href = '/signup';
+                    } else {
+                        // Redirect to dashboard
+                        window.location.href = '/dashboard';
+                    }
+                })
+                .catch(error => {
+                    console.error('Authentication failed:', error);
+                    document.body.innerHTML = '<p>Authentication failed. Please try again.</p>';
+                });
+            } else {
+                document.body.innerHTML = '<p>No tokens found in URL. Please try again.</p>';
+            }
+        </script>
+        <p>Processing authentication...</p>
+    </body>
+    </html>
+  `);
+});
+
+app.post('/auth/signup', async (req, res) => {
+  console.log('📝 OAuth Signup Completion Request:', req.body);
+  const { name, date_of_birth, fuel_capacity_km } = req.body;
+  try {
+    console.log('🔍 Getting current session');
+    const { data: { session }, error } = await supabase.auth.getSession();
+    if (error) {
+      console.log('❌ Session Error:', error);
+      throw error;
+    }
+    
+    const { user } = session;
+    console.log('👤 User from session:', user.id);
+    console.log('📝 Adding user data to users table for OAuth user');
+    
+    await supabase.from('users').insert({
+      email: user.email,
+      provider: user.app_metadata.provider,
+      provider_id: user.id,
+      name,
+      date_of_birth,
+      fuel_capacity_km
+    });
+    
+    console.log('✅ OAuth user data added to users table');
+    res.json({ message: 'Signed up', session });
+  } catch (error) {
+    console.log('❌ OAuth Signup Error:', error.message);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Categories endpoints (public)
+app.get('/categories', async (req, res) => {
+  try {
+    const { data, error } = await supabase
+      .from('categories')
+      .select('*')
+      .order('name');
+    
+    if (error) throw error;
+    
+    res.json(data);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Get single category (public)
+app.get('/categories/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { data, error } = await supabase
+      .from('categories')
+      .select('*')
+      .eq('id', id)
+      .single();
+    
+    if (error) throw error;
+    
+    if (!data) {
+      return res.status(404).json({ error: 'Category not found' });
+    }
+    
+    res.json(data);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Routes endpoints
+app.get('/routes', async (req, res) => {
+  try {
+    const { page = 1, limit = 10, category_id } = req.query;
+    const offset = (page - 1) * limit;
+    
+    let query = supabase.from('routes').select('*, categories(name, icon)');
+    
+    if (category_id) {
+      query = query.eq('category_id', category_id);
+    }
+    
+    // Get total count for pagination - apply same filters as data query
+    let countQuery = supabase.from('routes').select('id', { count: 'exact' });
+    
+    if (category_id) {
+      countQuery = countQuery.eq('category_id', category_id);
+    }
+    
+    const { count, error: countError } = await countQuery;
+      
+    if (countError) throw countError;
+    
+    const { data, error } = await query
+      .range(offset, offset + limit - 1)
+      .order('created_at', { ascending: false });
+    
+    if (error) throw error;
+    
+    // Ensure all routes have the expected fields, even if null
+    const formattedRoutes = data.map(route => ({
+      ...route,
+      gpx_file_url: route.gpx_file_url || null,
+      google_maps_url: route.google_maps_url || null,
+      images: route.images || [],
+      tags: route.tags || [],
+      start_point_name: route.start_point_name || null,
+      end_point_name: route.end_point_name || null,
+      elevation_profile: route.elevation_profile || null,
+      max_elevation: route.max_elevation || null
+    }));
+    
+    res.json({
+      routes: formattedRoutes,
+      pagination: {
+        total: count,
+        page: parseInt(page),
+        limit: parseInt(limit),
+        pages: Math.ceil(count / limit)
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Search routes endpoint - must be before the :id routes to avoid conflicts
+app.get('/routes/search', async (req, res) => {
+  try {
+    const { 
+      q, 
+      difficulty, 
+      min_distance, 
+      max_distance,
+      min_elevation,
+      max_elevation, 
+      category_id,
+      tags,
+      page = 1, 
+      limit = 10 
+    } = req.query;
+    
+    const offset = (page - 1) * limit;
+    let query = supabase.from('routes').select('*, categories(name, icon)');
+    
+    if (q) {
+      query = query.or(`name.ilike.%${q}%,description.ilike.%${q}%`);
+    }
+    if (difficulty) {
+      query = query.eq('difficulty', difficulty);
+    }
+    if (min_distance) {
+      query = query.gte('distance', min_distance);
+    }
+    if (max_distance) {
+      query = query.lte('distance', max_distance);
+    }
+    if (min_elevation) {
+      query = query.gte('max_elevation', min_elevation);
+    }
+    if (max_elevation) {
+      query = query.lte('max_elevation', max_elevation);
+    }
+    if (category_id) {
+      query = query.eq('category_id', category_id);
+    }
+    if (tags) {
+      // Handle array of tags
+      const tagArray = Array.isArray(tags) ? tags : [tags];
+      query = query.contains('tags', tagArray);
+    }
+    
+    // Get total count for pagination
+    const countQuery = supabase.from('routes').select('id', { count: 'exact' });
+    
+    // Apply the same filters to count query
+    if (q) {
+      countQuery.or(`name.ilike.%${q}%,description.ilike.%${q}%`);
+    }
+    if (difficulty) {
+      countQuery.eq('difficulty', difficulty);
+    }
+    if (min_distance) {
+      countQuery.gte('distance', min_distance);
+    }
+    if (max_distance) {
+      countQuery.lte('distance', max_distance);
+    }
+    if (min_elevation) {
+      countQuery.gte('max_elevation', min_elevation);
+    }
+    if (max_elevation) {
+      countQuery.lte('max_elevation', max_elevation);
+    }
+    if (category_id) {
+      countQuery.eq('category_id', category_id);
+    }
+    if (tags) {
+      const tagArray = Array.isArray(tags) ? tags : [tags];
+      countQuery.contains('tags', tagArray);
+    }
+    
+    const { count, error: countError } = await countQuery;
+    if (countError) throw countError;
+    
+    const { data, error } = await query
+      .range(offset, offset + limit - 1)
+      .order('created_at', { ascending: false });
+    
+    if (error) throw error;
+    
+    // Ensure all routes have the expected fields, even if null
+    const formattedRoutes = data.map(route => ({
+      ...route,
+      gpx_file_url: route.gpx_file_url || null,
+      google_maps_url: route.google_maps_url || null,
+      images: route.images || [],
+      tags: route.tags || [],
+      start_point_name: route.start_point_name || null,
+      end_point_name: route.end_point_name || null,
+      elevation_profile: route.elevation_profile || null,
+      max_elevation: route.max_elevation || null
+    }));
+    
+    res.json({
+      routes: formattedRoutes,
+      pagination: {
+        total: count,
+        page: parseInt(page),
+        limit: parseInt(limit),
+        pages: Math.ceil(count / limit)
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/routes/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { data, error } = await supabase
+      .from('routes')
+      .select('*, categories(name, icon)')
+      .eq('id', id)
+      .single();
+    
+    if (error) throw error;
+    
+    if (!data) {
+      return res.status(404).json({ error: 'Route not found' });
+    }
+    
+    // Format the response to include all fields from the schema
+    const route = {
+      ...data,
+      gpx_file_url: data.gpx_file_url || null,
+      google_maps_url: data.google_maps_url || null,
+      images: data.images || [],
+      tags: data.tags || [],
+      start_point_name: data.start_point_name || null,
+      end_point_name: data.end_point_name || null,
+      elevation_profile: data.elevation_profile || null,
+      max_elevation: data.max_elevation || null
+    };
+    
+    res.json(route);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Get elevation profile for a specific route
+app.get('/routes/:id/elevation', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { data, error } = await supabase
+      .from('routes')
+      .select('id, name, elevation_profile, max_elevation, start_point_name, end_point_name')
+      .eq('id', id)
+      .single();
+    
+    if (error) throw error;
+    
+    if (!data) {
+      return res.status(404).json({ error: 'Route not found' });
+    }
+    
+    if (!data.elevation_profile) {
+      return res.status(404).json({ error: 'Elevation profile not available for this route' });
+    }
+    
+    res.json({
+      id: data.id,
+      name: data.name,
+      elevation_profile: data.elevation_profile,
+      max_elevation: data.max_elevation,
+      start_point_name: data.start_point_name || null,
+      end_point_name: data.end_point_name || null
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Add this endpoint before the "Start server" line
+
+// USER ROUTES ENDPOINTS (User-specific route management)
+// Add these before the admin routes section
+
+// Middleware to check user authentication
+const authenticateUser = async (req, res, next) => {
+  try {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({ error: 'Missing or invalid authorization header' });
+    }
+    
+    const token = authHeader.substring(7); // Remove 'Bearer ' prefix
+    const { data: { user }, error } = await supabase.auth.getUser(token);
+    
+    if (error) throw error;
+    
+    req.user = user;
+    next();
+  } catch (error) {
+    res.status(401).json({ error: error.message });
+  }
+};
+
+// Get user's saved routes
+app.get('/user/routes/saved', authenticateUser, async (req, res) => {
+  try {
+    const user_id = req.user.id;
+    const { page = 1, limit = 10 } = req.query;
+    const offset = (page - 1) * limit;
+    
+    // Get total count
+    const { count, error: countError } = await supabase
+      .from('user_routes')
+      .select('id', { count: 'exact' })
+      .eq('user_id', user_id)
+      .eq('action', 'saved');
+      
+    if (countError) throw countError;
+    
+    // Get saved routes with route details
+    const { data, error } = await supabase
+      .from('user_routes')
+      .select(`
+        *,
+        routes (
+          id,
+          name,
+          description,
+          distance,
+          duration,
+          difficulty,
+          elevation_gain,
+          start_location,
+          end_location,
+          images,
+          rating,
+          tags,
+          categories (name, icon)
+        )
+      `)
+      .eq('user_id', user_id)
+      .eq('action', 'saved')
+      .range(offset, offset + limit - 1)
+      .order('created_at', { ascending: false });
+    
+    if (error) throw error;
+    
+    res.json({
+      saved_routes: data,
+      pagination: {
+        total: count,
+        page: parseInt(page),
+        limit: parseInt(limit),
+        pages: Math.ceil(count / limit)
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Get user's completed routes
+app.get('/user/routes/completed', authenticateUser, async (req, res) => {
+  try {
+    const user_id = req.user.id;
+    const { page = 1, limit = 10 } = req.query;
+    const offset = (page - 1) * limit;
+    
+    // Get total count
+    const { count, error: countError } = await supabase
+      .from('user_routes')
+      .select('id', { count: 'exact' })
+      .eq('user_id', user_id)
+      .eq('action', 'completed');
+      
+    if (countError) throw countError;
+    
+    // Get completed routes with route details
+    const { data, error } = await supabase
+      .from('user_routes')
+      .select(`
+        *,
+        routes (
+          id,
+          name,
+          description,
+          distance,
+          duration,
+          difficulty,
+          elevation_gain,
+          start_location,
+          end_location,
+          images,
+          rating,
+          tags,
+          categories (name, icon)
+        )
+      `)
+      .eq('user_id', user_id)
+      .eq('action', 'completed')
+      .range(offset, offset + limit - 1)
+      .order('completion_date', { ascending: false });
+    
+    if (error) throw error;
+    
+    res.json({
+      completed_routes: data,
+      pagination: {
+        total: count,
+        page: parseInt(page),
+        limit: parseInt(limit),
+        pages: Math.ceil(count / limit)
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Get user's route statistics
+app.get('/user/routes/totals', authenticateUser, async (req, res) => {
+  try {
+    const user_id = req.user.id;
+    
+    // Get counts for different actions
+    const { count: savedCount, error: savedError } = await supabase
+      .from('user_routes')
+      .select('id', { count: 'exact' })
+      .eq('user_id', user_id)
+      .eq('action', 'saved');
+      
+    if (savedError) throw savedError;
+    
+    const { count: completedCount, error: completedError } = await supabase
+      .from('user_routes')
+      .select('id', { count: 'exact' })
+      .eq('user_id', user_id)
+      .eq('action', 'completed');
+      
+    if (completedError) throw completedError;
+    
+    // Get total distance and duration from completed routes
+    const { data: completedStats, error: statsError } = await supabase
+      .from('user_routes')
+      .select(`
+        routes (distance, duration)
+      `)
+      .eq('user_id', user_id)
+      .eq('action', 'completed');
+      
+    if (statsError) throw statsError;
+    
+    // Calculate totals
+    const totalDistance = completedStats.reduce((sum, item) => sum + (item.routes?.distance || 0), 0);
+    const totalDuration = completedStats.reduce((sum, item) => sum + (item.routes?.duration || 0), 0);
+    
+    // Get average rating
+    const { data: ratings, error: ratingError } = await supabase
+      .from('user_routes')
+      .select('rating')
+      .eq('user_id', user_id)
+      .eq('action', 'completed')
+      .not('rating', 'is', null);
+      
+    if (ratingError) throw ratingError;
+    
+    const averageRating = ratings.length > 0 
+      ? ratings.reduce((sum, item) => sum + (item.rating || 0), 0) / ratings.length
+      : 0;
+    
+    res.json({
+      totals: {
+        saved_routes: savedCount,
+        completed_routes: completedCount,
+        total_distance_km: totalDistance,
+        total_duration_minutes: totalDuration,
+        average_rating: Math.round(averageRating * 100) / 100
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Get all user routes (saved and completed)
+app.get('/user/routes', authenticateUser, async (req, res) => {
+  try {
+    const user_id = req.user.id;
+    const { page = 1, limit = 10, action } = req.query;
+    const offset = (page - 1) * limit;
+    
+    let query = supabase
+      .from('user_routes')
+      .select(`
+        *,
+        routes (
+          id,
+          name,
+          description,
+          distance,
+          duration,
+          difficulty,
+          elevation_gain,
+          start_location,
+          end_location,
+          images,
+          rating,
+          tags,
+          categories (name, icon)
+        )
+      `)
+      .eq('user_id', user_id);
+    
+    // Filter by action if specified
+    if (action && ['saved', 'completed'].includes(action)) {
+      query = query.eq('action', action);
+    }
+    
+    // Get total count
+    const countQuery = supabase
+      .from('user_routes')
+      .select('id', { count: 'exact' })
+      .eq('user_id', user_id);
+      
+    if (action && ['saved', 'completed'].includes(action)) {
+      countQuery.eq('action', action);
+    }
+    
+    const { count, error: countError } = await countQuery;
+    if (countError) throw countError;
+    
+    // Get paginated data
+    const { data, error } = await query
+      .range(offset, offset + limit - 1)
+      .order('created_at', { ascending: false });
+    
+    if (error) throw error;
+    
+    res.json({
+      user_routes: data,
+      pagination: {
+        total: count,
+        page: parseInt(page),
+        limit: parseInt(limit),
+        pages: Math.ceil(count / limit)
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Routes Management Endpoints (Admin)
+// Add these before the "Start server" line
+
+// Middleware to check admin authorization
+const isAdmin = async (req, res, next) => {
+  try {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({ error: 'Missing or invalid authorization header' });
+    }
+    
+    const token = authHeader.substring(7); // Remove 'Bearer ' prefix
+    const { data: { user }, error } = await supabase.auth.getUser(token);
+    
+    if (error) throw error;
+    
+    // Check if user has admin role (you'll need to set this in Supabase)
+    const { data: adminData, error: adminError } = await supabase
+      .from('admins')
+      .select('id')
+      .eq('user_id', user.id)
+      .single();
+    
+    if (adminError || !adminData) {
+      return res.status(403).json({ error: 'Unauthorized: Admin access required' });
+    }
+    
+    req.user = user;
+    next();
+  } catch (error) {
+    res.status(401).json({ error: error.message });
+  }
+};
+
+// ROUTES MANAGEMENT
+
+// Get all routes (with pagination and filters)
+app.get('/admin/routes', isAdmin, async (req, res) => {
+  try {
+    const { page = 1, limit = 10, category, search } = req.query;
+    const offset = (page - 1) * limit;
+    
+    let query = supabase.from('routes').select('*, categories(*)');
+    
+    if (category) {
+      query = query.eq('category_id', category);
+    }
+    
+    if (search) {
+      query = query.ilike('name', `%${search}%`);
+    }
+    
+    // Get total count for pagination
+    const { count, error: countError } = await supabase
+      .from('routes')
+      .select('id', { count: 'exact' });
+      
+    if (countError) throw countError;
+    
+    // Get paginated data
+    const { data, error } = await query
+      .range(offset, offset + limit - 1)
+      .order('created_at', { ascending: false });
+    
+    if (error) throw error;
+    
+    // Ensure all routes have the expected fields, even if null
+    const formattedRoutes = data.map(route => ({
+      ...route,
+      gpx_file_url: route.gpx_file_url || null,
+      google_maps_url: route.google_maps_url || null,
+      images: route.images || [],
+      tags: route.tags || [],
+      start_point_name: route.start_point_name || null,
+      end_point_name: route.end_point_name || null,
+      elevation_profile: route.elevation_profile || null,
+      max_elevation: route.max_elevation || null
+    }));
+    
+    res.json({
+      routes: formattedRoutes,
+      pagination: {
+        total: count,
+        page: parseInt(page),
+        limit: parseInt(limit),
+        pages: Math.ceil(count / limit)
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Get single route by ID
+app.get('/admin/routes/:id', isAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { data, error } = await supabase
+      .from('routes')
+      .select('*, categories(*)')
+      .eq('id', id)
+      .single();
+    
+    if (error) throw error;
+    
+    if (!data) {
+      return res.status(404).json({ error: 'Route not found' });
+    }
+    
+    // Format the response to include all fields from the schema
+    const route = {
+      ...data,
+      gpx_file_url: data.gpx_file_url || null,
+      google_maps_url: data.google_maps_url || null,
+      images: data.images || [],
+      tags: data.tags || [],
+      start_point_name: data.start_point_name || null,
+      end_point_name: data.end_point_name || null,
+      elevation_profile: data.elevation_profile || null,
+      max_elevation: data.max_elevation || null
+    };
+    
+    res.json(route);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Create new route
+app.post('/admin/routes', isAdmin, async (req, res) => {
+  try {
+    const { 
+      name, 
+      description, 
+      distance, 
+      duration, 
+      difficulty, 
+      elevation_gain,
+      start_location,
+      end_location,
+      route_points,
+      category_id,
+      images,
+      gpx_file_url,
+      google_maps_url,
+      tags,
+      start_point_name,
+      end_point_name,
+      elevation_profile,
+      max_elevation
+    } = req.body;
+    
+    // Validate required fields
+    if (!name || !description || !distance || !duration || !difficulty) {
+      return res.status(400).json({ error: 'Missing required fields' });
+    }
+    
+    const { data, error } = await supabase
+      .from('routes')
+      .insert({
+        name,
+        description,
+        distance,
+        duration,
+        difficulty,
+        elevation_gain,
+        start_location,
+        end_location,
+        route_points,
+        category_id,
+        images,
+        gpx_file_url,
+        google_maps_url,
+        tags,
+        start_point_name,
+        end_point_name,
+        elevation_profile,
+        max_elevation,
+        created_at: new Date(),
+        updated_at: new Date()
+      })
+      .select();
+    
+    if (error) throw error;
+    
+    res.status(201).json(data[0]);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Update route
+app.put('/admin/routes/:id', isAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { 
+      name, 
+      description, 
+      distance, 
+      duration, 
+      difficulty, 
+      elevation_gain,
+      start_location,
+      end_location,
+      route_points,
+      category_id,
+      images,
+      gpx_file_url,
+      google_maps_url,
+      tags,
+      rating,
+      review_count,
+      start_point_name,
+      end_point_name,
+      elevation_profile,
+      max_elevation
+    } = req.body;
+    
+    // Check if route exists
+    const { data: existingRoute, error: findError } = await supabase
+      .from('routes')
+      .select('id')
+      .eq('id', id)
+      .single();
+      
+    if (findError || !existingRoute) {
+      return res.status(404).json({ error: 'Route not found' });
+    }
+    
+    const { data, error } = await supabase
+      .from('routes')
+      .update({
+        name,
+        description,
+        distance,
+        duration,
+        difficulty,
+        elevation_gain,
+        start_location,
+        end_location,
+        route_points,
+        category_id,
+        images,
+        gpx_file_url,
+        google_maps_url,
+        tags,
+        rating,
+        review_count,
+        start_point_name,
+        end_point_name,
+        elevation_profile,
+        max_elevation,
+        updated_at: new Date()
+      })
+      .eq('id', id)
+      .select();
+    
+    if (error) throw error;
+    
+    res.json(data[0]);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Delete route
+app.delete('/admin/routes/:id', isAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    
+    // Check if route exists
+    const { data: existingRoute, error: findError } = await supabase
+      .from('routes')
+      .select('id')
+      .eq('id', id)
+      .single();
+      
+    if (findError || !existingRoute) {
+      return res.status(404).json({ error: 'Route not found' });
+    }
+    
+    const { error } = await supabase
+      .from('routes')
+      .delete()
+      .eq('id', id);
+    
+    if (error) throw error;
+    
+    res.status(200).json({ message: 'Route deleted successfully' });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// CATEGORIES MANAGEMENT
+
+// Get all categories
+app.get('/admin/categories', isAdmin, async (req, res) => {
+  try {
+    const { data, error } = await supabase
+      .from('categories')
+      .select('*')
+      .order('name');
+    
+    if (error) throw error;
+    
+    res.json(data);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Get single category
+app.get('/admin/categories/:id', isAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { data, error } = await supabase
+      .from('categories')
+      .select('*')
+      .eq('id', id)
+      .single();
+    
+    if (error) throw error;
+    
+    if (!data) {
+      return res.status(404).json({ error: 'Category not found' });
+    }
+    
+    res.json(data);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Create new category
+app.post('/admin/categories', isAdmin, async (req, res) => {
+  try {
+    const { name, description, icon } = req.body;
+    
+    if (!name) {
+      return res.status(400).json({ error: 'Name is required' });
+    }
+    
+    const { data, error } = await supabase
+      .from('categories')
+      .insert({
+        name,
+        description,
+        icon,
+        created_at: new Date()
+      })
+      .select();
+    
+    if (error) throw error;
+    
+    res.status(201).json(data[0]);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Update category
+app.put('/admin/categories/:id', isAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { name, description, icon } = req.body;
+    
+    // Check if category exists
+    const { data: existingCategory, error: findError } = await supabase
+      .from('categories')
+      .select('id')
+      .eq('id', id)
+      .single();
+      
+    if (findError || !existingCategory) {
+      return res.status(404).json({ error: 'Category not found' });
+    }
+    
+    const { data, error } = await supabase
+      .from('categories')
+      .update({
+        name,
+        description,
+        icon,
+        updated_at: new Date()
+      })
+      .eq('id', id)
+      .select();
+    
+    if (error) throw error;
+    
+    res.json(data[0]);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Delete category
+app.delete('/admin/categories/:id', isAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    
+    // Check if category exists
+    const { data: existingCategory, error: findError } = await supabase
+      .from('categories')
+      .select('id')
+      .eq('id', id)
+      .single();
+      
+    if (findError || !existingCategory) {
+      return res.status(404).json({ error: 'Category not found' });
+    }
+    
+    // Check if any routes are using this category
+    const { count, error: countError } = await supabase
+      .from('routes')
+      .select('id', { count: 'exact' })
+      .eq('category_id', id);
+      
+    if (countError) throw countError;
+    
+    if (count > 0) {
+      return res.status(400).json({ error: `Cannot delete category: ${count} routes are using this category` });
+    }
+    
+    const { error } = await supabase
+      .from('categories')
+      .delete()
+      .eq('id', id);
+    
+    if (error) throw error;
+    
+    res.status(200).json({ message: 'Category deleted successfully' });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// FILE UPLOAD ENDPOINTS
+
+// Upload route image (requires Supabase storage)
+app.post('/admin/upload/image', isAdmin, async (req, res) => {
+  try {
+    // This is a simplified version - in production you'd use multer or similar
+    // to handle file uploads, then upload to Supabase Storage
+    
+    const { image_data, file_name, content_type } = req.body;
+    
+    if (!image_data || !file_name || !content_type) {
+      return res.status(400).json({ error: 'Missing required fields' });
+    }
+    
+    // Convert base64 to buffer
+    const buffer = Buffer.from(image_data.replace(/^data:image\/\w+;base64,/, ''), 'base64');
+    
+    // Upload to Supabase Storage
+    const { data, error } = await supabase
+      .storage
+      .from('route-images')
+      .upload(`routes/${Date.now()}_${file_name}`, buffer, {
+        contentType: content_type,
+        upsert: false
+      });
+    
+    if (error) throw error;
+    
+    // Get public URL
+    const { data: urlData } = supabase
+      .storage
+      .from('route-images')
+      .getPublicUrl(data.path);
+    
+    res.json({ 
+      success: true, 
+      url: urlData.publicUrl,
+      path: data.path
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// We're not implementing GPX file upload in the backend
+// The frontend will handle this and just send the URL to the backend
+
+// ADMIN AUTHENTICATION
+
+// Admin login
+app.post('/admin/login', async (req, res) => {
+  try {
+    const { email, password } = req.body;
+    
+    if (!email || !password) {
+      return res.status(400).json({ error: 'Email and password are required' });
+    }
+    
+    // Sign in with Supabase Auth
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email,
+      password
+    });
+    
+    if (error) throw error;
+    
+    // Check if user is an admin
+    const { data: adminData, error: adminError } = await supabase
+      .from('admins')
+      .select('id')
+      .eq('user_id', data.user.id)
+      .single();
+    
+    if (adminError || !adminData) {
+      return res.status(403).json({ error: 'Unauthorized: Admin access required' });
+    }
+    
+    res.json({ 
+      message: 'Login successful',
+      session: data.session
+    });
+  } catch (error) {
+    res.status(401).json({ error: error.message });
+  }
+});
+
+// Create admin user (should be protected or removed in production)
+app.post('/admin/create', async (req, res) => {
+  try {
+    const { email, password, name } = req.body;
+    
+    if (!email || !password || !name) {
+      return res.status(400).json({ error: 'Email, password and name are required' });
+    }
+    
+    // Create user with Supabase Auth
+    const { data: userData, error: userError } = await supabase.auth.admin.createUser({
+      email,
+      password,
+      user_metadata: { name }
+    });
+    
+    if (userError) throw userError;
+    
+    // Add user to admins table
+    const { data: adminData, error: adminError } = await supabase
+      .from('admins')
+      .insert({
+        user_id: userData.user.id,
+        name,
+        email,
+        created_at: new Date()
+      })
+      .select();
+    
+    if (adminError) throw adminError;
+    
+    res.status(201).json({ 
+      message: 'Admin created successfully',
+      admin: adminData[0]
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Start server
+app.listen(port, '0.0.0.0', () => {
+  console.log(`
+  ======================================
+  🚀 Server running on port ${port}
+  
+  📍 Authentication Endpoints:
+     - /auth/email/signup (Email Registration)
+     - /auth/email/login (Email Authentication)
+     - /auth/signin (OAuth Flow)
+     - /auth/callback (OAuth Callback)
+     - /auth/signup (Complete OAuth Registration)
+     - /auth/user (Get Current User)
+     - /auth/mobile/signin (Mobile OAuth Flow)
+     - /auth/mobile/callback (Mobile OAuth Callback)
+  
+  🚲 Routes Endpoints:
+     - /routes (List all routes)
+     - /routes/:id (Get route details)
+     - /routes/:id/elevation (Get route elevation profile)
+     - /routes/search (Search routes with elevation filters)
+     
+  👤 User Routes Endpoints:
+     - /user/routes/saved (Get saved routes)
+     - /user/routes/completed (Get completed routes)
+     - /user/routes/totals (Get user statistics)
+     - /user/routes (Get all user routes)
+     
+  🗂️ Categories Endpoints:
+     - /categories (List all categories)
+     - /categories/:id (Get category details)
+  
+  🔐 Authentication is handled by Supabase
+  
+  🌐 Public URLs:
+     - Production: ${process.env.HEROKU_APP_URL || 'Not set'}
+     - Development (ngrok): https://7477b4c1d1b3.ngrok-free.app
+     - Local: http://localhost:3000
+  
+  ======================================
+  `);
+});

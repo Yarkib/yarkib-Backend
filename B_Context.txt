@@ -1,0 +1,680 @@
+# BACKEND CONTEXT DOCUMENT
+# Bike Riding App Backend - Complete Development & Debugging Guide
+# Version: 1.0.0
+# Last Updated: December 2024
+
+## PROJECT OVERVIEW
+This is a Node.js/Express backend server for a Bike Riding App that serves as an intermediary between frontend applications (web and mobile) and Supabase. The backend handles user authentication, route management, user interactions with routes, and provides a RESTful API for the cycling community.
+
+## PROJECT STRUCTURE
+```
+Backend/
+├── index.js                 # Main server file (1770 lines)
+├── package.json             # Dependencies and scripts
+├── package-lock.json        # Locked dependency versions
+├── .env                     # Environment variables (not in repo)
+├── API_DOCUMENTATION.md     # Complete API documentation
+├── README.md                # Setup instructions
+├── schema.txt               # Database schema (context only)
+├── shema.sql                # SQL schema with user_routes table
+├── task_setup.txt           # Initial setup instructions
+└── node_modules/            # Installed dependencies
+```
+
+## TECHNICAL STACK
+- **Runtime**: Node.js (version 18.x or later)
+- **Framework**: Express.js 5.1.0
+- **Database**: Supabase (PostgreSQL with real-time features)
+- **Authentication**: Supabase Auth with JWT tokens
+- **Storage**: Supabase Storage for images and files
+- **CORS**: Enabled for cross-origin requests
+- **Environment**: dotenv for configuration management
+
+## DEPENDENCIES
+```json
+{
+  "@supabase/supabase-js": "^2.56.0",  // Supabase client library
+  "cors": "^2.8.5",                    // Cross-origin resource sharing
+  "dotenv": "^17.2.1",                 // Environment variable management
+  "express": "^5.1.0"                  // Web framework
+}
+```
+
+## ENVIRONMENT VARIABLES REQUIRED
+```bash
+# Server Configuration
+PORT=3000
+
+# Supabase Configuration
+SUPABASE_URL=your_supabase_project_url
+SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
+
+# Production Configuration
+NODE_ENV=production
+HEROKU_APP_URL=your_heroku_app_url
+
+# Development Configuration (ngrok for mobile testing)
+# ngrok URL is hardcoded in the code for development
+```
+
+## DATABASE SCHEMA DETAILS
+
+### Core Tables
+
+#### 1. users
+- **id**: UUID (primary key, auto-generated)
+- **email**: TEXT (unique, required)
+- **provider**: TEXT (enum: 'google', 'apple', required)
+- **provider_id**: TEXT (unique, required)
+- **name**: TEXT (optional)
+- **date_of_birth**: DATE (optional)
+- **fuel_capacity_km**: NUMERIC (50-500 km range, optional)
+- **last_login**: TIMESTAMP (defaults to now)
+- **created_at**: TIMESTAMP (defaults to now)
+
+#### 2. routes
+- **id**: UUID (primary key, auto-generated)
+- **name**: VARCHAR (required)
+- **description**: TEXT
+- **distance**: NUMERIC (required, in kilometers)
+- **duration**: INTEGER (required, in minutes)
+- **difficulty**: VARCHAR (enum: 'easy', 'intermediate', 'hard')
+- **elevation_gain**: INTEGER (in meters)
+- **start_location**: JSONB (latitude, longitude, address)
+- **end_location**: JSONB (latitude, longitude, address)
+- **route_points**: JSONB (array of coordinate points)
+- **category_id**: UUID (foreign key to categories)
+- **images**: ARRAY (of image URLs)
+- **rating**: NUMERIC (default 0, 0-5 scale)
+- **review_count**: INTEGER (default 0)
+- **tags**: ARRAY (of tag strings)
+- **gpx_file_url**: TEXT (optional)
+- **google_maps_url**: TEXT (optional)
+- **start_point_name**: TEXT (optional)
+- **end_point_name**: TEXT (optional)
+- **elevation_profile**: JSONB (array of distance/elevation points)
+- **max_elevation**: INTEGER (optional, in meters)
+- **created_at**: TIMESTAMP (defaults to now)
+- **updated_at**: TIMESTAMP (defaults to now)
+
+#### 3. categories
+- **id**: UUID (primary key, auto-generated)
+- **name**: VARCHAR (unique, required)
+- **description**: TEXT
+- **icon**: VARCHAR
+- **created_at**: TIMESTAMP (defaults to now)
+- **updated_at**: TIMESTAMP (defaults to now)
+
+#### 4. user_routes
+- **id**: UUID (primary key, auto-generated)
+- **user_id**: UUID (foreign key to users, required)
+- **route_id**: UUID (foreign key to routes, required)
+- **action**: VARCHAR (enum: 'saved', 'completed', required)
+- **completion_date**: TIMESTAMP (optional)
+- **notes**: TEXT (optional)
+- **rating**: NUMERIC (0-5 scale, optional)
+- **created_at**: TIMESTAMP (defaults to now)
+- **Constraints**: Unique combination of user_id, route_id, and action
+
+#### 5. admins
+- **id**: UUID (primary key, auto-generated)
+- **user_id**: UUID (unique, required)
+- **name**: VARCHAR (required)
+- **email**: VARCHAR (unique, required)
+- **created_at**: TIMESTAMP (defaults to now)
+
+#### 6. profiles (Supabase Auth integration)
+- **id**: UUID (primary key, references auth.users)
+- **full_name**: TEXT
+- **avatar_url**: TEXT
+- **date_of_birth**: DATE
+- **fuel_capacity**: INTEGER
+- **created_at**: TIMESTAMP (defaults to now)
+- **updated_at**: TIMESTAMP (defaults to now)
+
+## AUTHENTICATION SYSTEM
+
+### Authentication Flow Types
+
+#### 1. Email Authentication
+- **Registration**: POST `/auth/email/signup`
+- **Login**: POST `/auth/email/login`
+- **Flow**: Email + Password → Supabase Auth → JWT Token
+
+#### 2. OAuth Authentication
+- **Providers**: Google, Apple
+- **Initiation**: POST `/auth/signin`
+- **Callback**: GET `/auth/callback`
+- **Flow**: OAuth Provider → Authorization Code → JWT Token
+
+#### 3. Mobile OAuth Authentication
+- **Initiation**: POST `/auth/mobile/signin`
+- **Callback**: GET `/auth/mobile/callback`
+- **Deep Link**: `yarkib://oauth/callback`
+- **Flow**: OAuth → ngrok callback → Deep link redirect
+
+### JWT Token Structure
+- **Header**: `Authorization: Bearer <jwt_token>`
+- **Token Source**: Supabase Auth
+- **Validation**: `supabase.auth.getUser(token)`
+- **Expiration**: Handled by Supabase
+
+### Authentication Middleware
+```javascript
+const authenticateUser = async (req, res, next) => {
+  try {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({ error: 'Missing or invalid authorization header' });
+    }
+    
+    const token = authHeader.substring(7);
+    const { data: { user }, error } = await supabase.auth.getUser(token);
+    
+    if (error) throw error;
+    
+    req.user = user;
+    next();
+  } catch (error) {
+    res.status(401).json({ error: error.message });
+  }
+};
+```
+
+### Admin Authentication Middleware
+```javascript
+const isAdmin = async (req, res, next) => {
+  try {
+    // ... user authentication ...
+    
+    // Check admin role in admins table
+    const { data: adminData, error: adminError } = await supabase
+      .from('admins')
+      .select('id')
+      .eq('user_id', user.id)
+      .single();
+    
+    if (adminError || !adminData) {
+      return res.status(403).json({ error: 'Unauthorized: Admin access required' });
+    }
+    
+    req.user = user;
+    next();
+  } catch (error) {
+    res.status(401).json({ error: error.message });
+  }
+};
+```
+
+## API ENDPOINTS COMPLETE LIST
+
+### Health & Status
+- `GET /health` - Server health check
+
+### Authentication Endpoints
+- `POST /auth/email/signup` - Email registration
+- `POST /auth/email/login` - Email authentication
+- `POST /auth/signin` - OAuth initiation
+- `GET /auth/callback` - OAuth callback handler
+- `POST /auth/callback` - OAuth callback processing
+- `POST /auth/signup` - Complete OAuth registration
+- `GET /auth/user` - Get current user info
+- `POST /auth/mobile/signin` - Mobile OAuth initiation
+- `GET /auth/mobile/callback` - Mobile OAuth callback
+
+### Public Routes Endpoints
+- `GET /routes` - List all routes (paginated)
+- `GET /routes/:id` - Get route details
+- `GET /routes/:id/elevation` - Get route elevation profile
+- `GET /routes/search` - Search routes with filters
+- `GET /categories` - List all categories
+- `GET /categories/:id` - Get category details
+
+### User Routes Endpoints (Authenticated)
+- `POST /user/routes/save` - Save a route
+- `DELETE /user/routes/save/:route_id` - Unsave a route
+- `POST /user/routes/complete` - Mark route as completed
+- `DELETE /user/routes/complete/:route_id` - Remove route completion
+- `GET /user/routes/saved` - Get saved routes
+- `GET /user/routes/completed` - Get completed routes
+- `GET /user/routes/totals` - Get user statistics
+- `GET /user/routes` - Get all user routes
+
+### Admin Endpoints (Admin Authenticated)
+- `GET /admin/routes` - Admin route management
+- `GET /admin/routes/:id` - Get admin route details
+- `POST /admin/routes` - Create new route
+- `PUT /admin/routes/:id` - Update route
+- `DELETE /admin/routes/:id` - Delete route
+- `GET /admin/categories` - Admin category management
+- `GET /admin/categories/:id` - Get admin category details
+- `POST /admin/categories` - Create new category
+- `PUT /admin/categories/:id` - Update category
+- `DELETE /admin/categories/:id` - Delete category
+- `POST /admin/upload/image` - Upload route image
+- `POST /admin/login` - Admin login
+- `POST /admin/create` - Create admin user
+
+## REQUEST/RESPONSE PATTERNS
+
+### Standard Response Format
+```json
+{
+  "data": "response data",
+  "pagination": {
+    "total": 100,
+    "page": 1,
+    "limit": 10,
+    "pages": 10
+  }
+}
+```
+
+### Error Response Format
+```json
+{
+  "error": "Error message description"
+}
+```
+
+### Pagination Parameters
+- **page**: Page number (default: 1)
+- **limit**: Items per page (default: 10)
+- **offset**: Calculated as (page - 1) * limit
+
+### Search Parameters (Routes)
+- **q**: Search query (name/description)
+- **difficulty**: easy/intermediate/hard
+- **min_distance/max_distance**: Distance range in km
+- **min_elevation/max_elevation**: Elevation range in meters
+- **category_id**: Filter by category
+- **tags**: Array of tags
+
+## DATABASE OPERATIONS
+
+### Supabase Client Initialization
+```javascript
+const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+```
+
+### Common Query Patterns
+
+#### 1. Basic Select with Pagination
+```javascript
+const { data, error } = await supabase
+  .from('routes')
+  .select('*, categories(name, icon)')
+  .range(offset, offset + limit - 1)
+  .order('created_at', { ascending: false });
+```
+
+#### 2. Filtered Queries
+```javascript
+let query = supabase.from('routes').select('*, categories(name, icon)');
+
+if (category_id) {
+  query = query.eq('category_id', category_id);
+}
+
+if (search) {
+  query = query.ilike('name', `%${search}%`);
+}
+```
+
+#### 3. Count Queries for Pagination
+```javascript
+const { count, error: countError } = await supabase
+  .from('routes')
+  .select('id', { count: 'exact' });
+```
+
+#### 4. Insert Operations
+```javascript
+const { data, error } = await supabase
+  .from('routes')
+  .insert({
+    name,
+    description,
+    distance,
+    // ... other fields
+    created_at: new Date(),
+    updated_at: new Date()
+  })
+  .select();
+```
+
+#### 5. Update Operations
+```javascript
+const { data, error } = await supabase
+  .from('routes')
+  .update({
+    name,
+    description,
+    // ... other fields
+    updated_at: new Date()
+  })
+  .eq('id', id)
+  .select();
+```
+
+#### 6. Delete Operations
+```javascript
+const { error } = await supabase
+  .from('routes')
+  .delete()
+  .eq('id', id);
+```
+
+#### 7. Complex Joins
+```javascript
+const { data, error } = await supabase
+  .from('user_routes')
+  .select(`
+    *,
+    routes (
+      id,
+      name,
+      description,
+      distance,
+      duration,
+      difficulty,
+      elevation_gain,
+      start_location,
+      end_location,
+      images,
+      rating,
+      tags,
+      categories (name, icon)
+    )
+  `)
+  .eq('user_id', user_id)
+  .eq('action', 'saved');
+```
+
+## ERROR HANDLING PATTERNS
+
+### Standard Error Handling
+```javascript
+try {
+  const { data, error } = await supabase.from('routes').select('*');
+  
+  if (error) throw error;
+  
+  res.json(data);
+} catch (error) {
+  res.status(500).json({ error: error.message });
+}
+```
+
+### Validation Error Handling
+```javascript
+if (!name || !description || !distance || !duration || !difficulty) {
+  return res.status(400).json({ error: 'Missing required fields' });
+}
+```
+
+### Not Found Error Handling
+```javascript
+if (!data) {
+  return res.status(404).json({ error: 'Route not found' });
+}
+```
+
+### Authorization Error Handling
+```javascript
+if (adminError || !adminData) {
+  return res.status(403).json({ error: 'Unauthorized: Admin access required' });
+}
+```
+
+## MOBILE OAUTH FLOW DETAILS
+
+### Mobile OAuth Process
+1. **Initiation**: Mobile app calls `/auth/mobile/signin`
+2. **OAuth URL**: Backend generates OAuth URL with ngrok callback
+3. **User Authentication**: User authenticates with Google/Apple
+4. **Callback**: Google/Apple redirects to ngrok URL
+5. **Token Exchange**: Backend exchanges code for session
+6. **Deep Link**: Backend redirects to mobile app deep link
+7. **Session Data**: Mobile app receives session via deep link
+
+### Deep Link Format
+```
+yarkib://oauth/callback?session=<encoded_session_data>
+yarkib://oauth/callback?error=<encoded_error_message>
+```
+
+### ngrok Configuration
+- **Development URL**: `https://7477b4c1d1b3.ngrok-free.app`
+- **Production URL**: Uses `HEROKU_APP_URL` environment variable
+- **Purpose**: Provides HTTPS endpoint for OAuth callbacks in development
+
+## FILE UPLOAD SYSTEM
+
+### Image Upload Endpoint
+- **Route**: `POST /admin/upload/image`
+- **Authentication**: Admin required
+- **Storage**: Supabase Storage bucket 'route-images'
+- **Format**: Base64 encoded images
+- **Path Structure**: `routes/{timestamp}_{filename}`
+
+### GPX File Handling
+- **Note**: GPX files are not handled by backend
+- **Frontend Responsibility**: Upload to storage and send URL to backend
+- **Storage**: Supabase Storage (bucket not specified in code)
+
+## SECURITY CONSIDERATIONS
+
+### Authentication Security
+- JWT tokens validated on every authenticated request
+- Service role key used for admin operations
+- OAuth providers handle sensitive authentication data
+
+### Input Validation
+- Required field validation on all endpoints
+- Data type validation (e.g., difficulty enum values)
+- Range validation (e.g., fuel_capacity_km: 50-500)
+
+### CORS Configuration
+- CORS enabled for cross-origin requests
+- No specific origin restrictions in current code
+
+### Environment Variable Security
+- Sensitive keys stored in .env file
+- Service role key provides full database access
+- Production URLs configurable via environment variables
+
+## DEVELOPMENT GUIDELINES
+
+### Code Structure
+- **Express Router**: Single file with all routes
+- **Middleware**: Authentication and admin checks
+- **Error Handling**: Try-catch blocks with consistent error responses
+- **Logging**: Console.log statements for debugging
+
+### Naming Conventions
+- **Endpoints**: RESTful naming (GET, POST, PUT, DELETE)
+- **Variables**: camelCase
+- **Database Fields**: snake_case
+- **Constants**: UPPER_SNAKE_CASE
+
+### Response Formatting
+- **Success**: JSON with data and optional pagination
+- **Errors**: JSON with error message
+- **Status Codes**: Standard HTTP status codes
+- **Headers**: Content-Type: application/json
+
+### Database Best Practices
+- **Foreign Keys**: Proper relationships between tables
+- **Indexes**: UUID primary keys for performance
+- **Constraints**: Check constraints for data validation
+- **Cascading**: ON DELETE CASCADE for user_routes
+
+## DEBUGGING INFORMATION
+
+### Console Logging
+- **Format**: `[CONTEXT] Message: details`
+- **Examples**: 
+  - `[MOBILE OAUTH] Signin request: { provider, redirect_uri, platform }`
+  - `[MOBILE OAUTH] OAuth URL generated: ${data.url}`
+  - `🔑 OAuth SignIn Request: ${req.body}`
+
+### Common Debug Points
+1. **OAuth Flow**: Check ngrok URL accessibility
+2. **Database Queries**: Verify Supabase connection
+3. **Authentication**: Validate JWT token format
+4. **Mobile Deep Links**: Test deep link handling
+5. **File Uploads**: Check Supabase Storage permissions
+
+### Error Scenarios
+1. **401 Unauthorized**: Invalid or missing JWT token
+2. **403 Forbidden**: User lacks admin privileges
+3. **404 Not Found**: Resource doesn't exist
+4. **500 Internal Server Error**: Database or server error
+
+## DEPLOYMENT CONSIDERATIONS
+
+### Production Environment
+- **Port**: Configurable via PORT environment variable
+- **Host**: Binds to '0.0.0.0' for external access
+- **HTTPS**: Requires reverse proxy (e.g., nginx)
+- **Environment**: Set NODE_ENV=production
+
+### Heroku Deployment
+- **Environment Variable**: HEROKU_APP_URL
+- **Port**: Heroku assigns PORT automatically
+- **Database**: Supabase connection via environment variables
+
+### Development Environment
+- **Port**: Default 3000
+- **ngrok**: Required for mobile OAuth testing
+- **Local Database**: Supabase cloud instance
+- **CORS**: Enabled for local development
+
+## TESTING STRATEGIES
+
+### API Testing
+- **Tool**: Postman or similar
+- **Authentication**: JWT tokens from login endpoints
+- **Test Data**: Sample routes, categories, users
+
+### Mobile Testing
+- **OAuth Flow**: Test with ngrok tunnel
+- **Deep Links**: Verify mobile app receives data
+- **Platform Differences**: Android vs iOS handling
+
+### Database Testing
+- **CRUD Operations**: Test all endpoints
+- **Relationships**: Verify foreign key constraints
+- **Data Validation**: Test constraint violations
+
+## PERFORMANCE CONSIDERATIONS
+
+### Database Optimization
+- **Pagination**: Implemented on all list endpoints
+- **Selective Fields**: Only fetch required data
+- **Indexes**: UUID primary keys for fast lookups
+
+### Response Optimization
+- **JSON Formatting**: Consistent response structure
+- **Error Handling**: Fast failure for invalid requests
+- **Caching**: No caching implemented (consider Redis for production)
+
+### Scalability
+- **Stateless**: No session storage on server
+- **Database**: Supabase handles scaling
+- **File Storage**: Supabase Storage for media files
+
+## MONITORING AND LOGGING
+
+### Current Logging
+- **Console Output**: Basic request/response logging
+- **Error Logging**: Error details in console
+- **OAuth Flow**: Detailed OAuth process logging
+
+### Recommended Monitoring
+- **Request Logging**: HTTP method, path, status, response time
+- **Error Tracking**: Error rates and types
+- **Performance Metrics**: Response times, database query performance
+- **Health Checks**: Database connectivity, external service status
+
+## FUTURE ENHANCEMENTS
+
+### Potential Improvements
+1. **Rate Limiting**: Implement API rate limiting
+2. **Caching**: Add Redis for frequently accessed data
+3. **Webhooks**: Real-time notifications for route updates
+4. **Analytics**: Track API usage and performance
+5. **Documentation**: Auto-generated API documentation
+6. **Testing**: Unit and integration tests
+7. **CI/CD**: Automated deployment pipeline
+
+### Architecture Evolution
+1. **Microservices**: Split into smaller, focused services
+2. **GraphQL**: Consider GraphQL for complex queries
+3. **Event-Driven**: Implement event sourcing for route changes
+4. **Real-time**: WebSocket support for live updates
+
+## TROUBLESHOOTING GUIDE
+
+### Common Issues
+
+#### 1. OAuth Callback Failures
+- **Symptom**: Users can't complete OAuth login
+- **Cause**: ngrok URL not accessible or expired
+- **Solution**: Update ngrok URL and restart server
+
+#### 2. Database Connection Issues
+- **Symptom**: 500 errors on database operations
+- **Cause**: Invalid Supabase credentials or network issues
+- **Solution**: Verify environment variables and network connectivity
+
+#### 3. JWT Token Validation Failures
+- **Symptom**: 401 errors on authenticated endpoints
+- **Cause**: Expired or invalid tokens
+- **Solution**: Implement token refresh mechanism
+
+#### 4. Mobile Deep Link Issues
+- **Symptom**: Mobile app doesn't receive OAuth data
+- **Cause**: Deep link scheme not properly configured
+- **Solution**: Verify deep link configuration in mobile app
+
+#### 5. File Upload Failures
+- **Symptom**: Image uploads fail with 500 errors
+- **Cause**: Supabase Storage permissions or bucket issues
+- **Solution**: Check Storage bucket permissions and policies
+
+### Debug Commands
+```bash
+# Check server status
+curl http://localhost:3000/health
+
+# Test OAuth initiation
+curl -X POST http://localhost:3000/auth/signin \
+  -H "Content-Type: application/json" \
+  -d '{"provider": "google"}'
+
+# Test authenticated endpoint
+curl http://localhost:3000/user/routes/saved \
+  -H "Authorization: Bearer YOUR_JWT_TOKEN"
+```
+
+## CONCLUSION
+
+This backend system provides a robust foundation for the Bike Riding App with comprehensive authentication, route management, and user interaction capabilities. The architecture leverages Supabase for database and authentication while providing a clean REST API interface for frontend applications.
+
+Key strengths include:
+- Comprehensive OAuth support for web and mobile
+- Flexible route management with search and filtering
+- User engagement features (save, complete, rate routes)
+- Admin panel for content management
+- Mobile-optimized authentication flow
+
+Areas for improvement include:
+- Comprehensive testing suite
+- Performance monitoring and optimization
+- Enhanced security measures
+- API documentation generation
+- Deployment automation
+
+The system is production-ready with proper environment configuration and can scale with the application's growth through Supabase's managed infrastructure.
