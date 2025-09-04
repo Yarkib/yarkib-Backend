@@ -212,18 +212,16 @@ app.post('/auth/email/signup', async (req, res) => {
     
     console.log('✅ Supabase Auth Success:', data.user ? data.user.id : 'No user data');
     
-    // Add additional user data to users table
+    // Add additional user data to profiles table
     if (data.user) {
-      console.log('📝 Adding user data to users table');
-      await supabase.from('users').insert({
-        email: data.user.email,
-        provider: 'email',
-        provider_id: data.user.id,
-        name,
+      console.log('📝 Adding user data to profiles table');
+      await supabase.from('profiles').insert({
+        id: data.user.id,
+        full_name: name,
         date_of_birth,
-        fuel_capacity_km
+        fuel_capacity: fuel_capacity_km
       });
-      console.log('✅ User data added to users table');
+      console.log('✅ User data added to profiles table');
     }
     
     console.log('🎉 Email registration complete for:', email);
@@ -262,12 +260,12 @@ app.post('/auth/email/login', async (req, res) => {
     
     console.log('✅ Supabase Auth Login Success for user:', data.user.id);
     
-    // Get user data from users table
-    console.log('📝 Fetching user data from users table');
+    // Get user data from profiles table
+    console.log('📝 Fetching user data from profiles table');
     const { data: userData, error: userError } = await supabase
-      .from('users')
+      .from('profiles')
       .select('*')
-      .eq('provider_id', data.user.id)
+      .eq('id', data.user.id)
       .single();
     
     if (userError && userError.code !== 'PGRST116') { // PGRST116 is "no rows returned" error
@@ -341,11 +339,11 @@ app.post('/auth/callback', async (req, res) => {
       user
     };
     
-    console.log('🔍 Checking if user exists in users table');
+    console.log('🔍 Checking if user exists in profiles table');
     const { data: userData, error: userError2 } = await supabase
-      .from('users')
+      .from('profiles')
       .select('id')
-      .eq('provider_id', user.id)
+      .eq('id', user.id)
       .single();
       
     if (userError2 || !userData) {
@@ -432,18 +430,16 @@ app.post('/auth/signup', async (req, res) => {
     
     const { user } = session;
     console.log('👤 User from session:', user.id);
-    console.log('📝 Adding user data to users table for OAuth user');
+    console.log('📝 Adding user data to profiles table for OAuth user');
     
-    await supabase.from('users').insert({
-      email: user.email,
-      provider: user.app_metadata.provider,
-      provider_id: user.id,
-      name,
+    await supabase.from('profiles').insert({
+      id: user.id,
+      full_name: name,
       date_of_birth,
-      fuel_capacity_km
+      fuel_capacity: fuel_capacity_km
     });
     
-    console.log('✅ OAuth user data added to users table');
+    console.log('✅ OAuth user data added to profiles table');
     res.json({ message: 'Signed up', session });
   } catch (error) {
     console.log('❌ OAuth Signup Error:', error.message);
@@ -727,56 +723,193 @@ app.get('/routes/:id/elevation', async (req, res) => {
 // Add this endpoint before the "Start server" line
 
 // USER ROUTES ENDPOINTS (User-specific route management)
-// Add these before the admin routes section
+// Simple user_id-based system without JWT authentication
 
-// Middleware to check user authentication
-const authenticateUser = async (req, res, next) => {
+// Helper function to validate UUID
+const isValidUUID = (uuid) => {
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  return uuidRegex.test(uuid);
+};
+
+// 1. Save a Route
+app.post('/user/routes/save', async (req, res) => {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return res.status(401).json({ error: 'Missing or invalid authorization header' });
+    const { user_id, route_id } = req.body;
+    
+    // Validate input
+    if (!user_id || !route_id) {
+      return res.status(400).json({ error: 'user_id and route_id are required' });
     }
     
-    const token = authHeader.substring(7); // Remove 'Bearer ' prefix
-    const { data: { user }, error } = await supabase.auth.getUser(token);
+    if (!isValidUUID(user_id) || !isValidUUID(route_id)) {
+      return res.status(400).json({ error: 'Invalid UUID format' });
+    }
+    
+    // Check if route exists
+    const { data: routeExists, error: routeError } = await supabase
+      .from('routes')
+      .select('id')
+      .eq('id', route_id)
+      .single();
+      
+    if (routeError || !routeExists) {
+      return res.status(404).json({ error: 'Route not found' });
+    }
+    
+    // Insert with conflict handling
+    const { error } = await supabase
+      .from('user_routes')
+      .insert({
+        user_id,
+        route_id,
+        status: 'saved'
+      });
+    
+    if (error) {
+      if (error.code === '23505') { // Unique constraint violation
+        return res.status(409).json({ error: 'Route already saved' });
+      }
+      throw error;
+    }
+    
+    res.json({ success: true, message: 'Route saved successfully' });
+  } catch (error) {
+    console.error('Save route error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// 2. Unsave a Route
+app.delete('/user/routes/save', async (req, res) => {
+  try {
+    const { user_id, route_id } = req.body;
+    
+    // Validate input
+    if (!user_id || !route_id) {
+      return res.status(400).json({ error: 'user_id and route_id are required' });
+    }
+    
+    if (!isValidUUID(user_id) || !isValidUUID(route_id)) {
+      return res.status(400).json({ error: 'Invalid UUID format' });
+    }
+    
+    // Delete the saved route
+    const { error } = await supabase
+      .from('user_routes')
+      .delete()
+      .eq('user_id', user_id)
+      .eq('route_id', route_id)
+      .eq('status', 'saved');
     
     if (error) throw error;
     
-    req.user = user;
-    next();
+    res.json({ success: true, message: 'Route unsaved successfully' });
   } catch (error) {
-    res.status(401).json({ error: error.message });
+    console.error('Unsave route error:', error);
+    res.status(500).json({ error: 'Internal server error' });
   }
-};
+});
 
-// Get user's saved routes
-app.get('/user/routes/saved', authenticateUser, async (req, res) => {
+// 3. Complete a Route
+app.post('/user/routes/complete', async (req, res) => {
   try {
-    const user_id = req.user.id;
-    const { page = 1, limit = 10 } = req.query;
-    const offset = (page - 1) * limit;
+    const { user_id, route_id } = req.body;
     
-    // Get total count
-    const { count, error: countError } = await supabase
-      .from('user_routes')
-      .select('id', { count: 'exact' })
-      .eq('user_id', user_id)
-      .eq('action', 'saved');
+    // Validate input
+    if (!user_id || !route_id) {
+      return res.status(400).json({ error: 'user_id and route_id are required' });
+    }
+    
+    if (!isValidUUID(user_id) || !isValidUUID(route_id)) {
+      return res.status(400).json({ error: 'Invalid UUID format' });
+    }
+    
+    // Check if route exists
+    const { data: routeExists, error: routeError } = await supabase
+      .from('routes')
+      .select('id')
+      .eq('id', route_id)
+      .single();
       
-    if (countError) throw countError;
+    if (routeError || !routeExists) {
+      return res.status(404).json({ error: 'Route not found' });
+    }
+    
+    // Insert with conflict handling
+    const { error } = await supabase
+      .from('user_routes')
+      .insert({
+        user_id,
+        route_id,
+        status: 'completed'
+      });
+    
+    if (error) {
+      if (error.code === '23505') { // Unique constraint violation
+        return res.status(409).json({ error: 'Route already completed' });
+      }
+      throw error;
+    }
+    
+    res.json({ success: true, message: 'Route marked as completed' });
+  } catch (error) {
+    console.error('Complete route error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// 4. Uncomplete a Route
+app.delete('/user/routes/complete', async (req, res) => {
+  try {
+    const { user_id, route_id } = req.body;
+    
+    // Validate input
+    if (!user_id || !route_id) {
+      return res.status(400).json({ error: 'user_id and route_id are required' });
+    }
+    
+    if (!isValidUUID(user_id) || !isValidUUID(route_id)) {
+      return res.status(400).json({ error: 'Invalid UUID format' });
+    }
+    
+    // Delete the completed route
+    const { error } = await supabase
+      .from('user_routes')
+      .delete()
+      .eq('user_id', user_id)
+      .eq('route_id', route_id)
+      .eq('status', 'completed');
+    
+    if (error) throw error;
+    
+    res.json({ success: true, message: 'Route unmarked as completed' });
+  } catch (error) {
+    console.error('Uncomplete route error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// 5. Get User's Saved Routes
+app.get('/user/routes/saved/:user_id', async (req, res) => {
+  try {
+    const { user_id } = req.params;
+    
+    // Validate UUID
+    if (!isValidUUID(user_id)) {
+      return res.status(400).json({ error: 'Invalid UUID format' });
+    }
     
     // Get saved routes with route details
     const { data, error } = await supabase
       .from('user_routes')
       .select(`
-        *,
+        created_at,
         routes (
           id,
           name,
-          description,
           distance,
-          duration,
           difficulty,
+          duration,
           elevation_gain,
           start_location,
           end_location,
@@ -787,54 +920,56 @@ app.get('/user/routes/saved', authenticateUser, async (req, res) => {
         )
       `)
       .eq('user_id', user_id)
-      .eq('action', 'saved')
-      .range(offset, offset + limit - 1)
+      .eq('status', 'saved')
       .order('created_at', { ascending: false });
     
     if (error) throw error;
     
-    res.json({
-      saved_routes: data,
-      pagination: {
-        total: count,
-        page: parseInt(page),
-        limit: parseInt(limit),
-        pages: Math.ceil(count / limit)
-      }
-    });
+    // Format response
+    const routes = data.map(item => ({
+      id: item.routes.id,
+      name: item.routes.name,
+      distance: item.routes.distance,
+      difficulty: item.routes.difficulty,
+      duration: item.routes.duration,
+      elevation_gain: item.routes.elevation_gain,
+      start_location: item.routes.start_location,
+      end_location: item.routes.end_location,
+      images: item.routes.images,
+      rating: item.routes.rating,
+      tags: item.routes.tags,
+      category: item.routes.categories,
+      saved_at: item.created_at
+    }));
+    
+    res.json({ routes });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    console.error('Get saved routes error:', error);
+    res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-// Get user's completed routes
-app.get('/user/routes/completed', authenticateUser, async (req, res) => {
+// 6. Get User's Completed Routes
+app.get('/user/routes/completed/:user_id', async (req, res) => {
   try {
-    const user_id = req.user.id;
-    const { page = 1, limit = 10 } = req.query;
-    const offset = (page - 1) * limit;
+    const { user_id } = req.params;
     
-    // Get total count
-    const { count, error: countError } = await supabase
-      .from('user_routes')
-      .select('id', { count: 'exact' })
-      .eq('user_id', user_id)
-      .eq('action', 'completed');
-      
-    if (countError) throw countError;
+    // Validate UUID
+    if (!isValidUUID(user_id)) {
+      return res.status(400).json({ error: 'Invalid UUID format' });
+    }
     
     // Get completed routes with route details
     const { data, error } = await supabase
       .from('user_routes')
       .select(`
-        *,
+        created_at,
         routes (
           id,
           name,
-          description,
           distance,
-          duration,
           difficulty,
+          duration,
           elevation_gain,
           start_location,
           end_location,
@@ -845,156 +980,65 @@ app.get('/user/routes/completed', authenticateUser, async (req, res) => {
         )
       `)
       .eq('user_id', user_id)
-      .eq('action', 'completed')
-      .range(offset, offset + limit - 1)
-      .order('completion_date', { ascending: false });
-    
-    if (error) throw error;
-    
-    res.json({
-      completed_routes: data,
-      pagination: {
-        total: count,
-        page: parseInt(page),
-        limit: parseInt(limit),
-        pages: Math.ceil(count / limit)
-      }
-    });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-// Get user's route statistics
-app.get('/user/routes/totals', authenticateUser, async (req, res) => {
-  try {
-    const user_id = req.user.id;
-    
-    // Get counts for different actions
-    const { count: savedCount, error: savedError } = await supabase
-      .from('user_routes')
-      .select('id', { count: 'exact' })
-      .eq('user_id', user_id)
-      .eq('action', 'saved');
-      
-    if (savedError) throw savedError;
-    
-    const { count: completedCount, error: completedError } = await supabase
-      .from('user_routes')
-      .select('id', { count: 'exact' })
-      .eq('user_id', user_id)
-      .eq('action', 'completed');
-      
-    if (completedError) throw completedError;
-    
-    // Get total distance and duration from completed routes
-    const { data: completedStats, error: statsError } = await supabase
-      .from('user_routes')
-      .select(`
-        routes (distance, duration)
-      `)
-      .eq('user_id', user_id)
-      .eq('action', 'completed');
-      
-    if (statsError) throw statsError;
-    
-    // Calculate totals
-    const totalDistance = completedStats.reduce((sum, item) => sum + (item.routes?.distance || 0), 0);
-    const totalDuration = completedStats.reduce((sum, item) => sum + (item.routes?.duration || 0), 0);
-    
-    // Get average rating
-    const { data: ratings, error: ratingError } = await supabase
-      .from('user_routes')
-      .select('rating')
-      .eq('user_id', user_id)
-      .eq('action', 'completed')
-      .not('rating', 'is', null);
-      
-    if (ratingError) throw ratingError;
-    
-    const averageRating = ratings.length > 0 
-      ? ratings.reduce((sum, item) => sum + (item.rating || 0), 0) / ratings.length
-      : 0;
-    
-    res.json({
-      totals: {
-        saved_routes: savedCount,
-        completed_routes: completedCount,
-        total_distance_km: totalDistance,
-        total_duration_minutes: totalDuration,
-        average_rating: Math.round(averageRating * 100) / 100
-      }
-    });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-// Get all user routes (saved and completed)
-app.get('/user/routes', authenticateUser, async (req, res) => {
-  try {
-    const user_id = req.user.id;
-    const { page = 1, limit = 10, action } = req.query;
-    const offset = (page - 1) * limit;
-    
-    let query = supabase
-      .from('user_routes')
-      .select(`
-        *,
-        routes (
-          id,
-          name,
-          description,
-          distance,
-          duration,
-          difficulty,
-          elevation_gain,
-          start_location,
-          end_location,
-          images,
-          rating,
-          tags,
-          categories (name, icon)
-        )
-      `)
-      .eq('user_id', user_id);
-    
-    // Filter by action if specified
-    if (action && ['saved', 'completed'].includes(action)) {
-      query = query.eq('action', action);
-    }
-    
-    // Get total count
-    const countQuery = supabase
-      .from('user_routes')
-      .select('id', { count: 'exact' })
-      .eq('user_id', user_id);
-      
-    if (action && ['saved', 'completed'].includes(action)) {
-      countQuery.eq('action', action);
-    }
-    
-    const { count, error: countError } = await countQuery;
-    if (countError) throw countError;
-    
-    // Get paginated data
-    const { data, error } = await query
-      .range(offset, offset + limit - 1)
+      .eq('status', 'completed')
       .order('created_at', { ascending: false });
     
     if (error) throw error;
     
+    // Format response
+    const routes = data.map(item => ({
+      id: item.routes.id,
+      name: item.routes.name,
+      distance: item.routes.distance,
+      difficulty: item.routes.difficulty,
+      duration: item.routes.duration,
+      elevation_gain: item.routes.elevation_gain,
+      start_location: item.routes.start_location,
+      end_location: item.routes.end_location,
+      images: item.routes.images,
+      rating: item.routes.rating,
+      tags: item.routes.tags,
+      category: item.routes.categories,
+      completed_at: item.created_at
+    }));
+    
+    res.json({ routes });
+  } catch (error) {
+    console.error('Get completed routes error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// 7. Check Route Status
+app.get('/user/routes/status/:user_id/:route_id', async (req, res) => {
+  try {
+    const { user_id, route_id } = req.params;
+    
+    // Validate UUIDs
+    if (!isValidUUID(user_id) || !isValidUUID(route_id)) {
+      return res.status(400).json({ error: 'Invalid UUID format' });
+    }
+    
+    // Get route statuses
+    const { data, error } = await supabase
+      .from('user_routes')
+      .select('status')
+      .eq('user_id', user_id)
+      .eq('route_id', route_id);
+    
+    if (error) throw error;
+    
+    // Check statuses
+    const is_saved = data.some(item => item.status === 'saved');
+    const is_completed = data.some(item => item.status === 'completed');
+    
     res.json({
-      user_routes: data,
-      pagination: {
-        total: count,
-        page: parseInt(page),
-        limit: parseInt(limit),
-        pages: Math.ceil(count / limit)
-      }
+      is_saved,
+      is_completed
     });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    console.error('Check route status error:', error);
+    res.status(500).json({ error: 'Internal server error' });
   }
 });
 
@@ -1585,10 +1629,13 @@ app.listen(port, '0.0.0.0', () => {
      - /routes/search (Search routes with elevation filters)
      
   👤 User Routes Endpoints:
-     - /user/routes/saved (Get saved routes)
-     - /user/routes/completed (Get completed routes)
-     - /user/routes/totals (Get user statistics)
-     - /user/routes (Get all user routes)
+     - POST /user/routes/save (Save a route)
+     - DELETE /user/routes/save (Unsave a route)
+     - POST /user/routes/complete (Complete a route)
+     - DELETE /user/routes/complete (Uncomplete a route)
+     - GET /user/routes/saved/:user_id (Get saved routes)
+     - GET /user/routes/completed/:user_id (Get completed routes)
+     - GET /user/routes/status/:user_id/:route_id (Check route status)
      
   🗂️ Categories Endpoints:
      - /categories (List all categories)

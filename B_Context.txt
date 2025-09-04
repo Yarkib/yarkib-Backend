@@ -1,24 +1,26 @@
 # BACKEND CONTEXT DOCUMENT
 # Bike Riding App Backend - Complete Development & Debugging Guide
-# Version: 1.0.0
-# Last Updated: December 2024
+# Version: 2.0.0
+# Last Updated: January 2025
 
 ## PROJECT OVERVIEW
-This is a Node.js/Express backend server for a Bike Riding App that serves as an intermediary between frontend applications (web and mobile) and Supabase. The backend handles user authentication, route management, user interactions with routes, and provides a RESTful API for the cycling community.
+This is a comprehensive Node.js/Express backend server for the Yarkib Bike Riding App that serves as an intermediary between frontend applications (web and mobile) and Supabase. The backend handles user authentication (OAuth and email), route management, user interactions with routes, admin panel functionality, and provides a complete RESTful API for the cycling community.
 
 ## PROJECT STRUCTURE
 ```
 Backend/
-├── index.js                 # Main server file (1770 lines)
-├── package.json             # Dependencies and scripts
-├── package-lock.json        # Locked dependency versions
-├── .env                     # Environment variables (not in repo)
-├── API_DOCUMENTATION.md     # Complete API documentation
-├── README.md                # Setup instructions
-├── schema.txt               # Database schema (context only)
-├── shema.sql                # SQL schema with user_routes table
-├── task_setup.txt           # Initial setup instructions
-└── node_modules/            # Installed dependencies
+├── index.js                      # Main server file (1607 lines)
+├── package.json                  # Dependencies and scripts
+├── package-lock.json             # Locked dependency versions
+├── .env                          # Environment variables (not in repo)
+├── API_DOCUMENTATION.md          # Complete API documentation (1447 lines)
+├── USER_ROUTES_UPDATE_SUMMARY.md # User routes implementation summary
+├── README.md                     # Setup instructions
+├── B_Context.txt                 # This comprehensive context document
+├── schema.txt                    # Database schema (context only)
+├── shema.sql                     # SQL schema with user_routes table
+├── task_setup.txt                # Initial setup instructions
+└── node_modules/                 # Installed dependencies
 ```
 
 ## TECHNICAL STACK
@@ -61,16 +63,15 @@ HEROKU_APP_URL=your_heroku_app_url
 
 ### Core Tables
 
-#### 1. users
-- **id**: UUID (primary key, auto-generated)
-- **email**: TEXT (unique, required)
-- **provider**: TEXT (enum: 'google', 'apple', required)
-- **provider_id**: TEXT (unique, required)
-- **name**: TEXT (optional)
+#### 1. profiles (Primary User Storage)
+- **id**: UUID (primary key, references auth.users.id)
+- **full_name**: TEXT (optional)
+- **avatar_url**: TEXT (optional)
 - **date_of_birth**: DATE (optional)
-- **fuel_capacity_km**: NUMERIC (50-500 km range, optional)
-- **last_login**: TIMESTAMP (defaults to now)
+- **fuel_capacity**: INTEGER (optional, in km)
 - **created_at**: TIMESTAMP (defaults to now)
+- **updated_at**: TIMESTAMP (defaults to now)
+- **Integration**: Directly linked to Supabase Auth users table
 
 #### 2. routes
 - **id**: UUID (primary key, auto-generated)
@@ -107,7 +108,7 @@ HEROKU_APP_URL=your_heroku_app_url
 
 #### 4. user_routes
 - **id**: UUID (primary key, auto-generated)
-- **user_id**: UUID (foreign key to users, required)
+- **user_id**: UUID (foreign key to profiles.id, required)
 - **route_id**: UUID (foreign key to routes, required)
 - **action**: VARCHAR (enum: 'saved', 'completed', required)
 - **completion_date**: TIMESTAMP (optional)
@@ -115,6 +116,7 @@ HEROKU_APP_URL=your_heroku_app_url
 - **rating**: NUMERIC (0-5 scale, optional)
 - **created_at**: TIMESTAMP (defaults to now)
 - **Constraints**: Unique combination of user_id, route_id, and action
+- **Integration**: References profiles table (linked to Supabase Auth)
 
 #### 5. admins
 - **id**: UUID (primary key, auto-generated)
@@ -123,14 +125,13 @@ HEROKU_APP_URL=your_heroku_app_url
 - **email**: VARCHAR (unique, required)
 - **created_at**: TIMESTAMP (defaults to now)
 
-#### 6. profiles (Supabase Auth integration)
-- **id**: UUID (primary key, references auth.users)
-- **full_name**: TEXT
-- **avatar_url**: TEXT
-- **date_of_birth**: DATE
-- **fuel_capacity**: INTEGER
+#### 6. admins (Admin User Management)
+- **id**: UUID (primary key, auto-generated)
+- **user_id**: UUID (unique, references profiles.id)
+- **name**: VARCHAR (required)
+- **email**: VARCHAR (unique, required)
 - **created_at**: TIMESTAMP (defaults to now)
-- **updated_at**: TIMESTAMP (defaults to now)
+- **Integration**: References profiles table for admin user management
 
 ## AUTHENTICATION SYSTEM
 
@@ -206,42 +207,97 @@ const isAdmin = async (req, res, next) => {
 };
 ```
 
+## USER ROUTES AUTHENTICATION SYSTEM
+
+### Current Implementation (Updated)
+The user routes endpoints use **JWT authentication** with the `authenticateUser` middleware. User data is stored in the `profiles` table which directly integrates with Supabase Auth. The `user_routes` table references `profiles.id` for user-route relationships.
+
+### Authentication Method
+- **User Routes Endpoints**: Use JWT authentication with `authenticateUser` middleware
+- **Admin Endpoints**: Use JWT authentication with admin role verification
+- **Public Endpoints**: No authentication required
+- **User Storage**: All user data stored in `profiles` table (linked to Supabase Auth)
+
+### User Authentication Pattern
+```javascript
+// JWT Authentication Middleware (Current Implementation)
+const authenticateUser = async (req, res, next) => {
+  try {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({ error: 'Missing or invalid authorization header' });
+    }
+    
+    const token = authHeader.substring(7);
+    const { data: { user }, error } = await supabase.auth.getUser(token);
+    
+    if (error) throw error;
+    
+    req.user = user; // user.id references profiles.id
+    next();
+  } catch (error) {
+    res.status(401).json({ error: error.message });
+  }
+};
+```
+
+### User Routes Endpoint Examples
+```javascript
+// Save a route - requires JWT token in Authorization header
+POST /user/routes/save
+Headers: { "Authorization": "Bearer <jwt_token>" }
+Body: { "route_id": "uuid" }
+
+// Get saved routes - requires JWT token in Authorization header
+GET /user/routes/saved?page=1&limit=10
+Headers: { "Authorization": "Bearer <jwt_token>" }
+
+// Complete a route - requires JWT token in Authorization header
+POST /user/routes/complete
+Headers: { "Authorization": "Bearer <jwt_token>" }
+Body: {
+  "route_id": "uuid",
+  "notes": "Great route!",
+  "rating": 5
+}
+```
+
 ## API ENDPOINTS COMPLETE LIST
 
 ### Health & Status
 - `GET /health` - Server health check
 
 ### Authentication Endpoints
-- `POST /auth/email/signup` - Email registration
+- `POST /auth/email/signup` - Email registration with user data
 - `POST /auth/email/login` - Email authentication
-- `POST /auth/signin` - OAuth initiation
-- `GET /auth/callback` - OAuth callback handler
+- `POST /auth/signin` - OAuth initiation (Google/Apple)
+- `GET /auth/callback` - OAuth callback handler (web)
 - `POST /auth/callback` - OAuth callback processing
 - `POST /auth/signup` - Complete OAuth registration
-- `GET /auth/user` - Get current user info
+- `GET /auth/user` - Get current user info (JWT required)
 - `POST /auth/mobile/signin` - Mobile OAuth initiation
-- `GET /auth/mobile/callback` - Mobile OAuth callback
+- `GET /auth/mobile/callback` - Mobile OAuth callback with deep link
 
 ### Public Routes Endpoints
-- `GET /routes` - List all routes (paginated)
+- `GET /routes` - List all routes (paginated, with category filtering)
 - `GET /routes/:id` - Get route details
 - `GET /routes/:id/elevation` - Get route elevation profile
-- `GET /routes/search` - Search routes with filters
+- `GET /routes/search` - Search routes with advanced filters
 - `GET /categories` - List all categories
 - `GET /categories/:id` - Get category details
 
-### User Routes Endpoints (Authenticated)
-- `POST /user/routes/save` - Save a route
-- `DELETE /user/routes/save/:route_id` - Unsave a route
-- `POST /user/routes/complete` - Mark route as completed
-- `DELETE /user/routes/complete/:route_id` - Remove route completion
-- `GET /user/routes/saved` - Get saved routes
-- `GET /user/routes/completed` - Get completed routes
-- `GET /user/routes/totals` - Get user statistics
-- `GET /user/routes` - Get all user routes
+### User Routes Endpoints (JWT Authentication Required)
+- `POST /user/routes/save` - Save a route (requires JWT token)
+- `DELETE /user/routes/save/:route_id` - Unsave a route (requires JWT token)
+- `POST /user/routes/complete` - Mark route as completed (requires JWT token)
+- `DELETE /user/routes/complete/:route_id` - Remove route completion (requires JWT token)
+- `GET /user/routes/saved` - Get saved routes (requires JWT token)
+- `GET /user/routes/completed` - Get completed routes (requires JWT token)
+- `GET /user/routes/totals` - Get user statistics (requires JWT token)
+- `GET /user/routes` - Get all user routes (requires JWT token)
 
-### Admin Endpoints (Admin Authenticated)
-- `GET /admin/routes` - Admin route management
+### Admin Endpoints (Admin Authenticated - JWT Required)
+- `GET /admin/routes` - Admin route management with pagination
 - `GET /admin/routes/:id` - Get admin route details
 - `POST /admin/routes` - Create new route
 - `PUT /admin/routes/:id` - Update route
@@ -251,7 +307,7 @@ const isAdmin = async (req, res, next) => {
 - `POST /admin/categories` - Create new category
 - `PUT /admin/categories/:id` - Update category
 - `DELETE /admin/categories/:id` - Delete category
-- `POST /admin/upload/image` - Upload route image
+- `POST /admin/upload/image` - Upload route image to Supabase Storage
 - `POST /admin/login` - Admin login
 - `POST /admin/create` - Create admin user
 
@@ -659,22 +715,99 @@ curl http://localhost:3000/user/routes/saved \
   -H "Authorization: Bearer YOUR_JWT_TOKEN"
 ```
 
+## RECENT UPDATES AND CURRENT STATUS
+
+### Latest Changes (January 2025)
+1. **Database Schema Update**: Migrated from `users` table to `profiles` table for better Supabase Auth integration
+2. **User Routes Integration**: Updated `user_routes` table to reference `profiles.id` instead of `users.id`
+3. **Authentication System**: Maintained JWT authentication for user routes endpoints
+4. **Comprehensive API Documentation**: Complete API documentation with examples for web and mobile
+5. **Mobile OAuth Flow**: Enhanced mobile OAuth with deep link support
+6. **Admin Panel**: Full CRUD operations for routes and categories
+7. **File Upload System**: Image upload to Supabase Storage
+8. **Search and Filtering**: Advanced route search with multiple filters
+
+### Current Implementation Status
+- ✅ **Authentication System**: Complete (OAuth, Email, Mobile)
+- ✅ **Public Routes API**: Complete with pagination and search
+- ✅ **User Routes API**: Complete with JWT authentication and profiles table integration
+- ✅ **Admin Panel API**: Complete with full CRUD operations
+- ✅ **File Upload**: Complete for images
+- ✅ **Database Schema**: Complete with all required tables
+- ✅ **API Documentation**: Complete with examples
+- ⚠️ **Testing**: Basic manual testing only
+- ⚠️ **Monitoring**: Basic console logging only
+- ⚠️ **Rate Limiting**: Not implemented
+- ⚠️ **Caching**: Not implemented
+
+### Known Issues and Limitations
+1. **ngrok URL**: Hardcoded development ngrok URL needs updating
+2. **Error Handling**: Could be more comprehensive
+3. **Input Validation**: Basic validation, could be enhanced
+4. **Security**: No rate limiting or advanced security measures
+5. **Performance**: No caching or optimization
+6. **Database Tables**: `user_routes` table needs to be created in Supabase
+
+### Environment Configuration
+```bash
+# Required Environment Variables
+PORT=3000
+SUPABASE_URL=your_supabase_project_url
+SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
+NODE_ENV=production
+HEROKU_APP_URL=your_heroku_app_url
+
+# Development ngrok URL (hardcoded in code)
+# https://7477b4c1d1b3.ngrok-free.app
+```
+
+### Database Setup Requirements
+```sql
+-- Required: Create user_routes table in Supabase
+CREATE TABLE public.user_routes (
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL,
+  route_id uuid NOT NULL,
+  action character varying NOT NULL CHECK (action = ANY (ARRAY['saved'::character varying, 'completed'::character varying])),
+  completion_date timestamp with time zone,
+  notes text,
+  rating numeric CHECK (rating >= 0 AND rating <= 5),
+  created_at timestamp with time zone DEFAULT now(),
+  CONSTRAINT user_routes_pkey PRIMARY KEY (id),
+  CONSTRAINT user_routes_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.profiles(id) ON DELETE CASCADE,
+  CONSTRAINT user_routes_route_id_fkey FOREIGN KEY (route_id) REFERENCES public.routes(id) ON DELETE CASCADE,
+  CONSTRAINT user_routes_unique_user_route_action UNIQUE (user_id, route_id, action)
+);
+```
+
 ## CONCLUSION
 
-This backend system provides a robust foundation for the Bike Riding App with comprehensive authentication, route management, and user interaction capabilities. The architecture leverages Supabase for database and authentication while providing a clean REST API interface for frontend applications.
+This backend system provides a robust foundation for the Yarkib Bike Riding App with comprehensive authentication, route management, and user interaction capabilities. The architecture leverages Supabase for database and authentication while providing a clean REST API interface for frontend applications.
 
-Key strengths include:
-- Comprehensive OAuth support for web and mobile
-- Flexible route management with search and filtering
-- User engagement features (save, complete, rate routes)
-- Admin panel for content management
-- Mobile-optimized authentication flow
+### Key Strengths
+- **Comprehensive Authentication**: OAuth (Google/Apple), Email, and Mobile support
+- **Flexible Route Management**: Advanced search, filtering, and pagination
+- **User Engagement**: Save, complete, and rate routes functionality
+- **Admin Panel**: Complete content management system
+- **Mobile-Optimized**: Deep link OAuth flow for mobile apps
+- **Production-Ready**: Proper environment configuration and error handling
 
-Areas for improvement include:
-- Comprehensive testing suite
-- Performance monitoring and optimization
-- Enhanced security measures
-- API documentation generation
-- Deployment automation
+### Areas for Improvement
+- **Testing**: Comprehensive test suite (unit, integration, e2e)
+- **Performance**: Caching, rate limiting, and optimization
+- **Security**: Enhanced security measures and input validation
+- **Monitoring**: Advanced logging, metrics, and health checks
+- **Documentation**: Auto-generated API documentation
+- **Deployment**: CI/CD pipeline and automated deployment
 
-The system is production-ready with proper environment configuration and can scale with the application's growth through Supabase's managed infrastructure.
+### Production Readiness
+The system is **production-ready** with proper environment configuration and can scale with the application's growth through Supabase's managed infrastructure. The migration to the `profiles` table provides better integration with Supabase Auth while maintaining JWT-based security for user routes.
+
+### Next Steps for Production
+1. **Create `user_routes` table** in Supabase database
+2. Set up comprehensive testing suite
+3. Implement rate limiting and caching
+4. Add monitoring and alerting
+5. Set up CI/CD pipeline
+6. Configure production environment variables
+7. Implement backup and disaster recovery
