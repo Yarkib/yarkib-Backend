@@ -488,7 +488,7 @@ app.get('/categories/:id', async (req, res) => {
 // Routes endpoints
 app.get('/routes', async (req, res) => {
   try {
-    const { page = 1, limit = 10, category_id } = req.query;
+    const { page = 1, limit = 10, category_id, user_id } = req.query;
     const offset = (page - 1) * limit;
     
     let query = supabase.from('routes').select('*, categories(name, icon)');
@@ -514,18 +514,42 @@ app.get('/routes', async (req, res) => {
     
     if (error) throw error;
     
+    // Get user-specific route statuses if user_id is provided
+    let userRouteStatuses = {};
+    if (user_id && isValidUUID(user_id)) {
+      const { data: userRoutes, error: userRoutesError } = await supabase
+        .from('user_routes')
+        .select('route_id, status')
+        .eq('user_id', user_id);
+      
+      if (!userRoutesError && userRoutes) {
+        userRouteStatuses = userRoutes.reduce((acc, item) => {
+          if (!acc[item.route_id]) {
+            acc[item.route_id] = { is_saved: false, is_completed: false };
+          }
+          acc[item.route_id][item.status === 'saved' ? 'is_saved' : 'is_completed'] = true;
+          return acc;
+        }, {});
+      }
+    }
+    
     // Ensure all routes have the expected fields, even if null
-    const formattedRoutes = data.map(route => ({
-      ...route,
-      gpx_file_url: route.gpx_file_url || null,
-      google_maps_url: route.google_maps_url || null,
-      images: route.images || [],
-      tags: route.tags || [],
-      start_point_name: route.start_point_name || null,
-      end_point_name: route.end_point_name || null,
-      elevation_profile: route.elevation_profile || null,
-      max_elevation: route.max_elevation || null
-    }));
+    const formattedRoutes = data.map(route => {
+      const userStatus = userRouteStatuses[route.id] || { is_saved: false, is_completed: false };
+      
+      return {
+        ...route,
+        gpx_file_url: route.gpx_file_url || null,
+        google_maps_url: route.google_maps_url || null,
+        images: route.images || [],
+        tags: route.tags || [],
+        start_point_name: route.start_point_name || null,
+        end_point_name: route.end_point_name || null,
+        elevation_profile: route.elevation_profile || null,
+        max_elevation: route.max_elevation || null,
+        user_status: userStatus
+      };
+    });
     
     res.json({
       routes: formattedRoutes,
@@ -554,7 +578,8 @@ app.get('/routes/search', async (req, res) => {
       category_id,
       tags,
       page = 1, 
-      limit = 10 
+      limit = 10,
+      user_id
     } = req.query;
     
     const offset = (page - 1) * limit;
@@ -626,18 +651,42 @@ app.get('/routes/search', async (req, res) => {
     
     if (error) throw error;
     
+    // Get user-specific route statuses if user_id is provided
+    let userRouteStatuses = {};
+    if (user_id && isValidUUID(user_id)) {
+      const { data: userRoutes, error: userRoutesError } = await supabase
+        .from('user_routes')
+        .select('route_id, status')
+        .eq('user_id', user_id);
+      
+      if (!userRoutesError && userRoutes) {
+        userRouteStatuses = userRoutes.reduce((acc, item) => {
+          if (!acc[item.route_id]) {
+            acc[item.route_id] = { is_saved: false, is_completed: false };
+          }
+          acc[item.route_id][item.status === 'saved' ? 'is_saved' : 'is_completed'] = true;
+          return acc;
+        }, {});
+      }
+    }
+    
     // Ensure all routes have the expected fields, even if null
-    const formattedRoutes = data.map(route => ({
-      ...route,
-      gpx_file_url: route.gpx_file_url || null,
-      google_maps_url: route.google_maps_url || null,
-      images: route.images || [],
-      tags: route.tags || [],
-      start_point_name: route.start_point_name || null,
-      end_point_name: route.end_point_name || null,
-      elevation_profile: route.elevation_profile || null,
-      max_elevation: route.max_elevation || null
-    }));
+    const formattedRoutes = data.map(route => {
+      const userStatus = userRouteStatuses[route.id] || { is_saved: false, is_completed: false };
+      
+      return {
+        ...route,
+        gpx_file_url: route.gpx_file_url || null,
+        google_maps_url: route.google_maps_url || null,
+        images: route.images || [],
+        tags: route.tags || [],
+        start_point_name: route.start_point_name || null,
+        end_point_name: route.end_point_name || null,
+        elevation_profile: route.elevation_profile || null,
+        max_elevation: route.max_elevation || null,
+        user_status: userStatus
+      };
+    });
     
     res.json({
       routes: formattedRoutes,
@@ -656,6 +705,8 @@ app.get('/routes/search', async (req, res) => {
 app.get('/routes/:id', async (req, res) => {
   try {
     const { id } = req.params;
+    const { user_id } = req.query;
+    
     const { data, error } = await supabase
       .from('routes')
       .select('*, categories(name, icon)')
@@ -668,6 +719,23 @@ app.get('/routes/:id', async (req, res) => {
       return res.status(404).json({ error: 'Route not found' });
     }
     
+    // Get user-specific route status if user_id is provided
+    let userStatus = { is_saved: false, is_completed: false };
+    if (user_id && isValidUUID(user_id)) {
+      const { data: userRoutes, error: userRoutesError } = await supabase
+        .from('user_routes')
+        .select('status')
+        .eq('user_id', user_id)
+        .eq('route_id', id);
+      
+      if (!userRoutesError && userRoutes) {
+        userRoutes.forEach(item => {
+          if (item.status === 'saved') userStatus.is_saved = true;
+          if (item.status === 'completed') userStatus.is_completed = true;
+        });
+      }
+    }
+    
     // Format the response to include all fields from the schema
     const route = {
       ...data,
@@ -678,7 +746,8 @@ app.get('/routes/:id', async (req, res) => {
       start_point_name: data.start_point_name || null,
       end_point_name: data.end_point_name || null,
       elevation_profile: data.elevation_profile || null,
-      max_elevation: data.max_elevation || null
+      max_elevation: data.max_elevation || null,
+      user_status: userStatus
     };
     
     res.json(route);
