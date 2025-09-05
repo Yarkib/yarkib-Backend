@@ -8,7 +8,12 @@ const port = process.env.PORT || 3000;
 
 // Middleware
 app.use(express.json());
-app.use(cors());
+app.use(cors({
+  origin: ['http://localhost:8081', 'http://localhost:3000', 'http://192.168.0.102:3000', 'http://192.168.0.102:8081'],
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+  credentials: true
+}));
 
 // Initialize Supabase client with service role key for admin access
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
@@ -527,7 +532,7 @@ app.get('/routes', async (req, res) => {
           if (!acc[item.route_id]) {
             acc[item.route_id] = { is_saved: false, is_completed: false };
           }
-          acc[item.route_id][item.status === 'saved' ? 'is_saved' : 'is_completed'] = true;
+          acc[item.route_id][item.action === 'saved' ? 'is_saved' : 'is_completed'] = true;
           return acc;
         }, {});
       }
@@ -664,7 +669,7 @@ app.get('/routes/search', async (req, res) => {
           if (!acc[item.route_id]) {
             acc[item.route_id] = { is_saved: false, is_completed: false };
           }
-          acc[item.route_id][item.status === 'saved' ? 'is_saved' : 'is_completed'] = true;
+          acc[item.route_id][item.action === 'saved' ? 'is_saved' : 'is_completed'] = true;
           return acc;
         }, {});
       }
@@ -724,14 +729,14 @@ app.get('/routes/:id', async (req, res) => {
     if (user_id && isValidUUID(user_id)) {
       const { data: userRoutes, error: userRoutesError } = await supabase
         .from('user_routes')
-        .select('status')
+        .select('action')
         .eq('user_id', user_id)
         .eq('route_id', id);
       
       if (!userRoutesError && userRoutes) {
         userRoutes.forEach(item => {
-          if (item.status === 'saved') userStatus.is_saved = true;
-          if (item.status === 'completed') userStatus.is_completed = true;
+          if (item.action === 'saved') userStatus.is_saved = true;
+          if (item.action === 'completed') userStatus.is_completed = true;
         });
       }
     }
@@ -831,7 +836,7 @@ app.post('/user/routes/save', async (req, res) => {
       .insert({
         user_id,
         route_id,
-        status: 'saved'
+        action: 'saved'
       });
     
     if (error) {
@@ -868,7 +873,7 @@ app.delete('/user/routes/save', async (req, res) => {
       .delete()
       .eq('user_id', user_id)
       .eq('route_id', route_id)
-      .eq('status', 'saved');
+      .eq('action', 'saved');
     
     if (error) throw error;
     
@@ -910,7 +915,7 @@ app.post('/user/routes/complete', async (req, res) => {
       .insert({
         user_id,
         route_id,
-        status: 'completed'
+        action: 'completed'
       });
     
     if (error) {
@@ -947,7 +952,7 @@ app.delete('/user/routes/complete', async (req, res) => {
       .delete()
       .eq('user_id', user_id)
       .eq('route_id', route_id)
-      .eq('status', 'completed');
+      .eq('action', 'completed');
     
     if (error) throw error;
     
@@ -989,7 +994,7 @@ app.get('/user/routes/saved/:user_id', async (req, res) => {
         )
       `)
       .eq('user_id', user_id)
-      .eq('status', 'saved')
+      .eq('action', 'saved')
       .order('created_at', { ascending: false });
     
     if (error) throw error;
@@ -1049,7 +1054,7 @@ app.get('/user/routes/completed/:user_id', async (req, res) => {
         )
       `)
       .eq('user_id', user_id)
-      .eq('status', 'completed')
+      .eq('action', 'completed')
       .order('created_at', { ascending: false });
     
     if (error) throw error;
@@ -1098,8 +1103,8 @@ app.get('/user/routes/status/:user_id/:route_id', async (req, res) => {
     if (error) throw error;
     
     // Check statuses
-    const is_saved = data.some(item => item.status === 'saved');
-    const is_completed = data.some(item => item.status === 'completed');
+    const is_saved = data.some(item => item.action === 'saved');
+    const is_completed = data.some(item => item.action === 'completed');
     
     res.json({
       is_saved,
