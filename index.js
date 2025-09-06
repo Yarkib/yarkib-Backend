@@ -532,7 +532,7 @@ app.get('/routes', async (req, res) => {
           if (!acc[item.route_id]) {
             acc[item.route_id] = { is_saved: false, is_completed: false };
           }
-          acc[item.route_id][item.action === 'saved' ? 'is_saved' : 'is_completed'] = true;
+          acc[item.route_id][item.status === 'saved' ? 'is_saved' : 'is_completed'] = true;
           return acc;
         }, {});
       }
@@ -669,7 +669,7 @@ app.get('/routes/search', async (req, res) => {
           if (!acc[item.route_id]) {
             acc[item.route_id] = { is_saved: false, is_completed: false };
           }
-          acc[item.route_id][item.action === 'saved' ? 'is_saved' : 'is_completed'] = true;
+          acc[item.route_id][item.status === 'saved' ? 'is_saved' : 'is_completed'] = true;
           return acc;
         }, {});
       }
@@ -729,14 +729,14 @@ app.get('/routes/:id', async (req, res) => {
     if (user_id && isValidUUID(user_id)) {
       const { data: userRoutes, error: userRoutesError } = await supabase
         .from('user_routes')
-        .select('action')
+        .select('status')
         .eq('user_id', user_id)
         .eq('route_id', id);
       
       if (!userRoutesError && userRoutes) {
         userRoutes.forEach(item => {
-          if (item.action === 'saved') userStatus.is_saved = true;
-          if (item.action === 'completed') userStatus.is_completed = true;
+          if (item.status === 'saved') userStatus.is_saved = true;
+          if (item.status === 'completed') userStatus.is_completed = true;
         });
       }
     }
@@ -836,7 +836,7 @@ app.post('/user/routes/save', async (req, res) => {
       .insert({
         user_id,
         route_id,
-        action: 'saved'
+        status: 'saved'
       });
     
     if (error) {
@@ -873,7 +873,7 @@ app.delete('/user/routes/save', async (req, res) => {
       .delete()
       .eq('user_id', user_id)
       .eq('route_id', route_id)
-      .eq('action', 'saved');
+      .eq('status', 'saved');
     
     if (error) throw error;
     
@@ -915,7 +915,7 @@ app.post('/user/routes/complete', async (req, res) => {
       .insert({
         user_id,
         route_id,
-        action: 'completed'
+        status: 'completed'
       });
     
     if (error) {
@@ -952,7 +952,7 @@ app.delete('/user/routes/complete', async (req, res) => {
       .delete()
       .eq('user_id', user_id)
       .eq('route_id', route_id)
-      .eq('action', 'completed');
+      .eq('status', 'completed');
     
     if (error) throw error;
     
@@ -994,7 +994,7 @@ app.get('/user/routes/saved/:user_id', async (req, res) => {
         )
       `)
       .eq('user_id', user_id)
-      .eq('action', 'saved')
+      .eq('status', 'saved')
       .order('created_at', { ascending: false });
     
     if (error) throw error;
@@ -1054,7 +1054,7 @@ app.get('/user/routes/completed/:user_id', async (req, res) => {
         )
       `)
       .eq('user_id', user_id)
-      .eq('action', 'completed')
+      .eq('status', 'completed')
       .order('created_at', { ascending: false });
     
     if (error) throw error;
@@ -1103,8 +1103,8 @@ app.get('/user/routes/status/:user_id/:route_id', async (req, res) => {
     if (error) throw error;
     
     // Check statuses
-    const is_saved = data.some(item => item.action === 'saved');
-    const is_completed = data.some(item => item.action === 'completed');
+    const is_saved = data.some(item => item.status === 'saved');
+    const is_completed = data.some(item => item.status === 'completed');
     
     res.json({
       is_saved,
