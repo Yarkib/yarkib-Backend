@@ -584,3 +584,4 @@ The Yarkib backend provides a comprehensive API for a cycling route discovery an
 - CORS configuration for frontend integration
 
 The backend is ready for frontend integration and production deployment.
+

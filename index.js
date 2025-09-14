@@ -1986,7 +1986,7 @@ app.post('/group-rides/:id/invite', async (req, res) => {
         user_id: receiver.id,
         type: 'group_ride_invitation',
         message: `You have been invited to join a group ride`,
-        related_id: invitation.id,
+        related_id: id, // Use group ride ID instead of invitation ID
         is_read: false
       });
     
