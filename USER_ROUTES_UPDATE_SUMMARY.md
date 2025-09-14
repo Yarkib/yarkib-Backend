@@ -164,3 +164,6 @@ Ensure the following tables exist in your Supabase database:
 3. Verify database schema matches expected structure
 4. Update frontend to send `user_id` instead of JWT tokens for these endpoints
 
+
+
+

@@ -84,3 +84,63 @@ CREATE TABLE public.user_routes (
   CONSTRAINT user_routes_route_id_fkey FOREIGN KEY (route_id) REFERENCES public.routes(id) ON DELETE CASCADE,
   CONSTRAINT user_routes_unique_user_route_action UNIQUE (user_id, route_id, action)
 );
+
+-- Group Rides Tables for Collaborative Riding
+-- Add username to profiles table for user identification
+ALTER TABLE public.profiles
+ADD COLUMN username varchar UNIQUE;
+
+-- Group Rides Table (parent entity)
+CREATE TABLE public.group_rides (
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  route_id uuid NOT NULL,
+  created_by uuid NOT NULL,
+  status varchar NOT NULL CHECK (status IN ('active', 'completed', 'cancelled')),
+  created_at timestamp with time zone DEFAULT now(),
+  updated_at timestamp with time zone DEFAULT now(),
+  CONSTRAINT group_rides_pkey PRIMARY KEY (id),
+  CONSTRAINT group_rides_route_id_fkey FOREIGN KEY (route_id) REFERENCES public.routes(id),
+  CONSTRAINT group_rides_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.profiles(id)
+);
+
+-- Group Ride Members Table (tracks accepted participants)
+CREATE TABLE public.group_ride_members (
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  group_ride_id uuid NOT NULL,
+  user_id uuid NOT NULL,
+  role varchar CHECK (role IN ('leader', 'member')) DEFAULT 'member',
+  joined_at timestamp with time zone DEFAULT now(),
+  CONSTRAINT group_ride_members_pkey PRIMARY KEY (id),
+  CONSTRAINT group_ride_members_group_ride_id_fkey FOREIGN KEY (group_ride_id) REFERENCES public.group_rides(id) ON DELETE CASCADE,
+  CONSTRAINT group_ride_members_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.profiles(id) ON DELETE CASCADE,
+  CONSTRAINT group_ride_members_unique_user_group UNIQUE (group_ride_id, user_id)
+);
+
+-- Group Ride Invitations Table (handles invite/accept/reject process)
+CREATE TABLE public.group_ride_invitations (
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  group_ride_id uuid NOT NULL,
+  sender_id uuid NOT NULL,
+  receiver_id uuid NOT NULL,
+  status varchar NOT NULL CHECK (status IN ('pending', 'accepted', 'rejected')),
+  created_at timestamp with time zone DEFAULT now(),
+  updated_at timestamp with time zone DEFAULT now(),
+  CONSTRAINT group_ride_invitations_pkey PRIMARY KEY (id),
+  CONSTRAINT group_ride_invitations_group_ride_id_fkey FOREIGN KEY (group_ride_id) REFERENCES public.group_rides(id) ON DELETE CASCADE,
+  CONSTRAINT group_ride_invitations_sender_id_fkey FOREIGN KEY (sender_id) REFERENCES public.profiles(id) ON DELETE CASCADE,
+  CONSTRAINT group_ride_invitations_receiver_id_fkey FOREIGN KEY (receiver_id) REFERENCES public.profiles(id) ON DELETE CASCADE,
+  CONSTRAINT group_ride_invitations_unique_group_receiver UNIQUE (group_ride_id, receiver_id)
+);
+
+-- Notifications Table (for user notifications)
+CREATE TABLE public.notifications (
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL,
+  type varchar NOT NULL,
+  message text,
+  related_id uuid,
+  is_read boolean DEFAULT false,
+  created_at timestamp with time zone DEFAULT now(),
+  CONSTRAINT notifications_pkey PRIMARY KEY (id),
+  CONSTRAINT notifications_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.profiles(id) ON DELETE CASCADE
+);

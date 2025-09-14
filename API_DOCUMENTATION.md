@@ -1426,6 +1426,148 @@ export const getBaseUrl = () => {
 };
 ```
 
+## User Search Endpoints
+
+These endpoints allow searching for users and retrieving user profile information. This is particularly useful for group ride invitations and social features.
+
+### 1. Search Users
+Search for users by username or full name.
+
+```
+GET /users/search
+```
+
+#### Query Parameters
+- `q`: Search query (searches in username and full_name)
+- `page`: Page number (default: 1)
+- `limit`: Number of items per page (default: 10)
+
+#### Response
+```json
+{
+  "users": [
+    {
+      "id": "uuid",
+      "full_name": "John Doe",
+      "username": "johndoe",
+      "avatar_url": "https://example.com/avatar.jpg",
+      "created_at": "2024-01-01T00:00:00Z"
+    }
+  ],
+  "pagination": {
+    "total": 25,
+    "page": 1,
+    "limit": 10,
+    "pages": 3
+  }
+}
+```
+
+#### Example Usage (React)
+```javascript
+const searchUsers = async (query, page = 1, limit = 10) => {
+  try {
+    const response = await fetch(
+      `${baseUrl}/users/search?q=${encodeURIComponent(query)}&page=${page}&limit=${limit}`
+    );
+    const data = await response.json();
+    
+    if (!response.ok) {
+      throw new Error(data.error || 'Failed to search users');
+    }
+    
+    return data;
+  } catch (error) {
+    console.error('Error searching users:', error);
+    throw error;
+  }
+};
+```
+
+### 2. Get User Profile by ID
+Retrieve a user's profile information by their ID.
+
+```
+GET /users/:id
+```
+
+#### Path Parameters
+- `id`: User ID (UUID)
+
+#### Response
+```json
+{
+  "id": "uuid",
+  "full_name": "John Doe",
+  "username": "johndoe",
+  "avatar_url": "https://example.com/avatar.jpg",
+  "date_of_birth": "1990-01-01",
+  "fuel_capacity": 200,
+  "created_at": "2024-01-01T00:00:00Z"
+}
+```
+
+#### Example Usage (React)
+```javascript
+const getUserProfile = async (userId) => {
+  try {
+    const response = await fetch(`${baseUrl}/users/${userId}`);
+    const data = await response.json();
+    
+    if (!response.ok) {
+      throw new Error(data.error || 'Failed to fetch user profile');
+    }
+    
+    return data;
+  } catch (error) {
+    console.error('Error fetching user profile:', error);
+    throw error;
+  }
+};
+```
+
+### 3. Get User Profile by Username
+Retrieve a user's profile information by their username.
+
+```
+GET /users/username/:username
+```
+
+#### Path Parameters
+- `username`: Username (string)
+
+#### Response
+```json
+{
+  "id": "uuid",
+  "full_name": "John Doe",
+  "username": "johndoe",
+  "avatar_url": "https://example.com/avatar.jpg",
+  "date_of_birth": "1990-01-01",
+  "fuel_capacity": 200,
+  "created_at": "2024-01-01T00:00:00Z"
+}
+```
+
+#### Example Usage (React)
+```javascript
+const getUserByUsername = async (username) => {
+  try {
+    const response = await fetch(`${baseUrl}/users/username/${encodeURIComponent(username)}`);
+    const data = await response.json();
+    
+    if (!response.ok) {
+      throw new Error(data.error || 'Failed to fetch user profile');
+    }
+    
+    return data;
+  } catch (error) {
+    console.error('Error fetching user by username:', error);
+    throw error;
+  }
+};
+```
+
 ## Security Considerations
 
 ### Web Security

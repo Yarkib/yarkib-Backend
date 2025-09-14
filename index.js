@@ -543,14 +543,14 @@ app.get('/routes', async (req, res) => {
       const userStatus = userRouteStatuses[route.id] || { is_saved: false, is_completed: false };
       
       return {
-        ...route,
-        gpx_file_url: route.gpx_file_url || null,
-        google_maps_url: route.google_maps_url || null,
-        images: route.images || [],
-        tags: route.tags || [],
-        start_point_name: route.start_point_name || null,
-        end_point_name: route.end_point_name || null,
-        elevation_profile: route.elevation_profile || null,
+      ...route,
+      gpx_file_url: route.gpx_file_url || null,
+      google_maps_url: route.google_maps_url || null,
+      images: route.images || [],
+      tags: route.tags || [],
+      start_point_name: route.start_point_name || null,
+      end_point_name: route.end_point_name || null,
+      elevation_profile: route.elevation_profile || null,
         max_elevation: route.max_elevation || null,
         user_status: userStatus
       };
@@ -680,14 +680,14 @@ app.get('/routes/search', async (req, res) => {
       const userStatus = userRouteStatuses[route.id] || { is_saved: false, is_completed: false };
       
       return {
-        ...route,
-        gpx_file_url: route.gpx_file_url || null,
-        google_maps_url: route.google_maps_url || null,
-        images: route.images || [],
-        tags: route.tags || [],
-        start_point_name: route.start_point_name || null,
-        end_point_name: route.end_point_name || null,
-        elevation_profile: route.elevation_profile || null,
+      ...route,
+      gpx_file_url: route.gpx_file_url || null,
+      google_maps_url: route.google_maps_url || null,
+      images: route.images || [],
+      tags: route.tags || [],
+      start_point_name: route.start_point_name || null,
+      end_point_name: route.end_point_name || null,
+      elevation_profile: route.elevation_profile || null,
         max_elevation: route.max_elevation || null,
         user_status: userStatus
       };
@@ -1680,6 +1680,970 @@ app.post('/admin/create', async (req, res) => {
   }
 });
 
+// GROUP RIDE ENDPOINTS
+// Collaborative riding functionality
+
+// 1. Create Group Ride
+app.post('/group-rides', async (req, res) => {
+  try {
+    const { route_id, created_by } = req.body;
+    
+    console.log('[GROUP RIDE] Creating group ride:', { route_id, created_by });
+    
+    // Validate input
+    if (!route_id || !created_by) {
+      return res.status(400).json({ error: 'route_id and created_by are required' });
+    }
+    
+    if (!isValidUUID(route_id) || !isValidUUID(created_by)) {
+      return res.status(400).json({ error: 'Invalid UUID format' });
+    }
+    
+    // Check if route exists
+    const { data: routeExists, error: routeError } = await supabase
+      .from('routes')
+      .select('id, name')
+      .eq('id', route_id)
+      .single();
+      
+    if (routeError || !routeExists) {
+      return res.status(404).json({ error: 'Route not found' });
+    }
+    
+    // Check if user exists
+    const { data: userExists, error: userError } = await supabase
+      .from('profiles')
+      .select('id, full_name')
+      .eq('id', created_by)
+      .single();
+      
+    if (userError || !userExists) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    
+    // Create group ride
+    const { data: groupRide, error: createError } = await supabase
+      .from('group_rides')
+      .insert({
+        route_id,
+        created_by,
+        status: 'active'
+      })
+      .select(`
+        id,
+        route_id,
+        created_by,
+        status,
+        created_at,
+        routes (id, name, distance, difficulty, duration),
+        profiles!group_rides_created_by_fkey (id, full_name, username)
+      `)
+      .single();
+    
+    if (createError) throw createError;
+    
+    // Add creator as leader member
+    const { error: memberError } = await supabase
+      .from('group_ride_members')
+      .insert({
+        group_ride_id: groupRide.id,
+        user_id: created_by,
+        role: 'leader'
+      });
+    
+    if (memberError) throw memberError;
+    
+    console.log('[GROUP RIDE] Group ride created successfully:', groupRide.id);
+    
+    res.status(201).json({
+      message: 'Group ride created successfully',
+      group_ride: groupRide
+    });
+  } catch (error) {
+    console.error('[GROUP RIDE] Create error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// 2. Get Group Ride Details
+app.get('/group-rides/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    
+    console.log('[GROUP RIDE] Getting group ride details:', id);
+    
+    if (!isValidUUID(id)) {
+      return res.status(400).json({ error: 'Invalid UUID format' });
+    }
+    
+    // Get group ride with all details
+    const { data: groupRide, error: groupError } = await supabase
+      .from('group_rides')
+      .select(`
+        id,
+        route_id,
+        created_by,
+        status,
+        created_at,
+        updated_at,
+        routes (
+          id,
+          name,
+          description,
+          distance,
+          difficulty,
+          duration,
+          elevation_gain,
+          start_location,
+          end_location,
+          images,
+          rating,
+          tags,
+          categories (name, icon)
+        ),
+        profiles!group_rides_created_by_fkey (
+          id,
+          full_name,
+          username,
+          avatar_url
+        )
+      `)
+      .eq('id', id)
+      .single();
+    
+    if (groupError || !groupRide) {
+      return res.status(404).json({ error: 'Group ride not found' });
+    }
+    
+    // Get members
+    const { data: members, error: membersError } = await supabase
+      .from('group_ride_members')
+      .select(`
+        id,
+        role,
+        joined_at,
+        profiles (
+          id,
+          full_name,
+          username,
+          avatar_url
+        )
+      `)
+      .eq('group_ride_id', id)
+      .order('joined_at', { ascending: true });
+    
+    if (membersError) throw membersError;
+    
+    // Get pending invitations
+    const { data: invitations, error: invitationsError } = await supabase
+      .from('group_ride_invitations')
+      .select(`
+        id,
+        status,
+        created_at,
+        sender:profiles!group_ride_invitations_sender_id_fkey (
+          id,
+          full_name,
+          username,
+          avatar_url
+        ),
+        receiver:profiles!group_ride_invitations_receiver_id_fkey (
+          id,
+          full_name,
+          username,
+          avatar_url
+        )
+      `)
+      .eq('group_ride_id', id)
+      .eq('status', 'pending');
+    
+    if (invitationsError) throw invitationsError;
+    
+    res.json({
+      ...groupRide,
+      members,
+      pending_invitations: invitations
+    });
+  } catch (error) {
+    console.error('[GROUP RIDE] Get details error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// 3. Invite User to Group Ride
+app.post('/group-rides/:id/invite', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { sender_id, receiver_username } = req.body;
+    
+    console.log('[GROUP RIDE] Inviting user to group ride:', { id, sender_id, receiver_username });
+    
+    // Validate input
+    if (!sender_id || !receiver_username) {
+      return res.status(400).json({ error: 'sender_id and receiver_username are required' });
+    }
+    
+    if (!isValidUUID(id) || !isValidUUID(sender_id)) {
+      return res.status(400).json({ error: 'Invalid UUID format' });
+    }
+    
+    // Check if group ride exists
+    const { data: groupRide, error: groupError } = await supabase
+      .from('group_rides')
+      .select('id, status, created_by')
+      .eq('id', id)
+      .single();
+      
+    if (groupError || !groupRide) {
+      return res.status(404).json({ error: 'Group ride not found' });
+    }
+    
+    if (groupRide.status !== 'active') {
+      return res.status(400).json({ error: 'Cannot invite to inactive group ride' });
+    }
+    
+    // Check if sender is the creator or a member
+    const { data: memberCheck, error: memberError } = await supabase
+      .from('group_ride_members')
+      .select('id')
+      .eq('group_ride_id', id)
+      .eq('user_id', sender_id)
+      .single();
+      
+    if (memberError || !memberCheck) {
+      return res.status(403).json({ error: 'Only group members can send invitations' });
+    }
+    
+    // Find receiver by username
+    const { data: receiver, error: receiverError } = await supabase
+      .from('profiles')
+      .select('id, full_name, username')
+      .eq('username', receiver_username)
+      .single();
+      
+    if (receiverError || !receiver) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    
+    if (receiver.id === sender_id) {
+      return res.status(400).json({ error: 'Cannot invite yourself' });
+    }
+    
+    // Check if user is already a member
+    const { data: existingMember, error: existingMemberError } = await supabase
+      .from('group_ride_members')
+      .select('id')
+      .eq('group_ride_id', id)
+      .eq('user_id', receiver.id)
+      .single();
+      
+    if (existingMemberError && existingMemberError.code !== 'PGRST116') {
+      throw existingMemberError;
+    }
+    
+    if (existingMember) {
+      return res.status(409).json({ error: 'User is already a member of this group ride' });
+    }
+    
+    // Check if invitation already exists
+    const { data: existingInvitation, error: existingInvitationError } = await supabase
+      .from('group_ride_invitations')
+      .select('id, status')
+      .eq('group_ride_id', id)
+      .eq('receiver_id', receiver.id)
+      .single();
+      
+    if (existingInvitationError && existingInvitationError.code !== 'PGRST116') {
+      throw existingInvitationError;
+    }
+    
+    if (existingInvitation) {
+      if (existingInvitation.status === 'pending') {
+        return res.status(409).json({ error: 'Invitation already sent' });
+      } else {
+        return res.status(409).json({ error: 'User has already responded to the invitation' });
+      }
+    }
+    
+    // Create invitation
+    const { data: invitation, error: inviteError } = await supabase
+      .from('group_ride_invitations')
+      .insert({
+        group_ride_id: id,
+        sender_id,
+        receiver_id: receiver.id,
+        status: 'pending'
+      })
+      .select()
+      .single();
+    
+    if (inviteError) throw inviteError;
+    
+    // Create notification
+    const { error: notificationError } = await supabase
+      .from('notifications')
+      .insert({
+        user_id: receiver.id,
+        type: 'group_ride_invitation',
+        message: `You have been invited to join a group ride`,
+        related_id: invitation.id,
+        is_read: false
+      });
+    
+    if (notificationError) {
+      console.warn('[GROUP RIDE] Failed to create notification:', notificationError);
+      // Don't fail the request if notification creation fails
+    }
+    
+    console.log('[GROUP RIDE] Invitation sent successfully:', invitation.id);
+    
+    res.status(201).json({
+      message: 'Invitation sent successfully',
+      invitation: {
+        ...invitation,
+        receiver
+      }
+    });
+  } catch (error) {
+    console.error('[GROUP RIDE] Invite error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// 4. Accept Group Ride Invitation
+app.post('/group-rides/:id/accept', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { user_id } = req.body;
+    
+    console.log('[GROUP RIDE] Accepting invitation:', { id, user_id });
+    
+    // Validate input
+    if (!user_id) {
+      return res.status(400).json({ error: 'user_id is required' });
+    }
+    
+    if (!isValidUUID(id) || !isValidUUID(user_id)) {
+      return res.status(400).json({ error: 'Invalid UUID format' });
+    }
+    
+    // Get the invitation
+    const { data: invitation, error: invitationError } = await supabase
+      .from('group_ride_invitations')
+      .select('id, group_ride_id, status, sender_id')
+      .eq('group_ride_id', id)
+      .eq('receiver_id', user_id)
+      .eq('status', 'pending')
+      .single();
+      
+    if (invitationError || !invitation) {
+      return res.status(404).json({ error: 'Pending invitation not found' });
+    }
+    
+    // Check if group ride is still active
+    const { data: groupRide, error: groupError } = await supabase
+      .from('group_rides')
+      .select('id, status')
+      .eq('id', id)
+      .single();
+      
+    if (groupError || !groupRide) {
+      return res.status(404).json({ error: 'Group ride not found' });
+    }
+    
+    if (groupRide.status !== 'active') {
+      return res.status(400).json({ error: 'Cannot join inactive group ride' });
+    }
+    
+    // Update invitation status
+    const { error: updateError } = await supabase
+      .from('group_ride_invitations')
+      .update({ 
+        status: 'accepted',
+        updated_at: new Date()
+      })
+      .eq('id', invitation.id);
+    
+    if (updateError) throw updateError;
+    
+    // Add user to group ride members
+    const { data: member, error: memberError } = await supabase
+      .from('group_ride_members')
+      .insert({
+        group_ride_id: id,
+        user_id,
+        role: 'member'
+      })
+      .select(`
+        id,
+        role,
+        joined_at,
+        profiles (
+          id,
+          full_name,
+          username,
+          avatar_url
+        )
+      `)
+      .single();
+    
+    if (memberError) throw memberError;
+    
+    // Create notification for sender
+    const { error: notificationError } = await supabase
+      .from('notifications')
+      .insert({
+        user_id: invitation.sender_id,
+        type: 'group_ride_accepted',
+        message: `Your group ride invitation has been accepted`,
+        related_id: id,
+        is_read: false
+      });
+    
+    if (notificationError) {
+      console.warn('[GROUP RIDE] Failed to create notification:', notificationError);
+    }
+    
+    console.log('[GROUP RIDE] Invitation accepted successfully');
+    
+    res.json({
+      message: 'Invitation accepted successfully',
+      member
+    });
+  } catch (error) {
+    console.error('[GROUP RIDE] Accept error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// 5. Reject Group Ride Invitation
+app.post('/group-rides/:id/reject', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { user_id } = req.body;
+    
+    console.log('[GROUP RIDE] Rejecting invitation:', { id, user_id });
+    
+    // Validate input
+    if (!user_id) {
+      return res.status(400).json({ error: 'user_id is required' });
+    }
+    
+    if (!isValidUUID(id) || !isValidUUID(user_id)) {
+      return res.status(400).json({ error: 'Invalid UUID format' });
+    }
+    
+    // Get the invitation
+    const { data: invitation, error: invitationError } = await supabase
+      .from('group_ride_invitations')
+      .select('id, sender_id')
+      .eq('group_ride_id', id)
+      .eq('receiver_id', user_id)
+      .eq('status', 'pending')
+      .single();
+      
+    if (invitationError || !invitation) {
+      return res.status(404).json({ error: 'Pending invitation not found' });
+    }
+    
+    // Update invitation status
+    const { error: updateError } = await supabase
+      .from('group_ride_invitations')
+      .update({ 
+        status: 'rejected',
+        updated_at: new Date()
+      })
+      .eq('id', invitation.id);
+    
+    if (updateError) throw updateError;
+    
+    // Create notification for sender
+    const { error: notificationError } = await supabase
+      .from('notifications')
+      .insert({
+        user_id: invitation.sender_id,
+        type: 'group_ride_rejected',
+        message: `Your group ride invitation has been rejected`,
+        related_id: id,
+        is_read: false
+      });
+    
+    if (notificationError) {
+      console.warn('[GROUP RIDE] Failed to create notification:', notificationError);
+    }
+    
+    console.log('[GROUP RIDE] Invitation rejected successfully');
+    
+    res.json({
+      message: 'Invitation rejected successfully'
+    });
+  } catch (error) {
+    console.error('[GROUP RIDE] Reject error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// 6. Leave Group Ride
+app.delete('/group-rides/:id/leave', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { user_id } = req.body;
+    
+    console.log('[GROUP RIDE] Leaving group ride:', { id, user_id });
+    
+    // Validate input
+    if (!user_id) {
+      return res.status(400).json({ error: 'user_id is required' });
+    }
+    
+    if (!isValidUUID(id) || !isValidUUID(user_id)) {
+      return res.status(400).json({ error: 'Invalid UUID format' });
+    }
+    
+    // Check if user is a member
+    const { data: member, error: memberError } = await supabase
+      .from('group_ride_members')
+      .select('id, role')
+      .eq('group_ride_id', id)
+      .eq('user_id', user_id)
+      .single();
+      
+    if (memberError || !member) {
+      return res.status(404).json({ error: 'User is not a member of this group ride' });
+    }
+    
+    // Check if user is the creator (leader)
+    if (member.role === 'leader') {
+      return res.status(400).json({ error: 'Group ride creator cannot leave. Please cancel the group ride instead.' });
+    }
+    
+    // Remove user from group ride members
+    const { error: deleteError } = await supabase
+      .from('group_ride_members')
+      .delete()
+      .eq('id', member.id);
+    
+    if (deleteError) throw deleteError;
+    
+    console.log('[GROUP RIDE] User left successfully');
+    
+    res.json({
+      message: 'Left group ride successfully'
+    });
+  } catch (error) {
+    console.error('[GROUP RIDE] Leave error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// 7. Cancel Group Ride (creator only)
+app.delete('/group-rides/:id/cancel', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { user_id } = req.body;
+    
+    console.log('[GROUP RIDE] Cancelling group ride:', { id, user_id });
+    
+    // Validate input
+    if (!user_id) {
+      return res.status(400).json({ error: 'user_id is required' });
+    }
+    
+    if (!isValidUUID(id) || !isValidUUID(user_id)) {
+      return res.status(400).json({ error: 'Invalid UUID format' });
+    }
+    
+    // Check if group ride exists and user is the creator
+    const { data: groupRide, error: groupError } = await supabase
+      .from('group_rides')
+      .select('id, created_by, status')
+      .eq('id', id)
+      .single();
+      
+    if (groupError || !groupRide) {
+      return res.status(404).json({ error: 'Group ride not found' });
+    }
+    
+    if (groupRide.created_by !== user_id) {
+      return res.status(403).json({ error: 'Only the group ride creator can cancel it' });
+    }
+    
+    if (groupRide.status !== 'active') {
+      return res.status(400).json({ error: 'Group ride is not active' });
+    }
+    
+    // Update group ride status to cancelled
+    const { error: updateError } = await supabase
+      .from('group_rides')
+      .update({ 
+        status: 'cancelled',
+        updated_at: new Date()
+      })
+      .eq('id', id);
+    
+    if (updateError) throw updateError;
+    
+    // Get all members (excluding creator) to notify them
+    const { data: members, error: membersError } = await supabase
+      .from('group_ride_members')
+      .select('user_id')
+      .eq('group_ride_id', id)
+      .neq('user_id', user_id);
+    
+    if (membersError) throw membersError;
+    
+    // Create notifications for all members
+    if (members && members.length > 0) {
+      const notifications = members.map(member => ({
+        user_id: member.user_id,
+        type: 'group_ride_cancelled',
+        message: `The group ride you joined has been cancelled`,
+        related_id: id,
+        is_read: false
+      }));
+      
+      const { error: notificationError } = await supabase
+        .from('notifications')
+        .insert(notifications);
+      
+      if (notificationError) {
+        console.warn('[GROUP RIDE] Failed to create notifications:', notificationError);
+      }
+    }
+    
+    console.log('[GROUP RIDE] Group ride cancelled successfully');
+    
+    res.json({
+      message: 'Group ride cancelled successfully'
+    });
+  } catch (error) {
+    console.error('[GROUP RIDE] Cancel error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// 8. Get User's Group Rides
+app.get('/group-rides/user/:user_id', async (req, res) => {
+  try {
+    const { user_id } = req.params;
+    const { status, page = 1, limit = 10 } = req.query;
+    
+    console.log('[GROUP RIDE] Getting user group rides:', { user_id, status });
+    
+    // Validate UUID
+    if (!isValidUUID(user_id)) {
+      return res.status(400).json({ error: 'Invalid UUID format' });
+    }
+    
+    const offset = (page - 1) * limit;
+    
+    let query = supabase
+      .from('group_ride_members')
+      .select(`
+        id,
+        role,
+        joined_at,
+        group_rides (
+          id,
+          route_id,
+          created_by,
+          status,
+          created_at,
+          updated_at,
+          routes (
+            id,
+            name,
+            distance,
+            difficulty,
+            duration,
+            elevation_gain,
+            start_location,
+            end_location,
+            images,
+            rating,
+            tags,
+            categories (name, icon)
+          ),
+          profiles!group_rides_created_by_fkey (
+            id,
+            full_name,
+            username,
+            avatar_url
+          )
+        )
+      `)
+      .eq('user_id', user_id);
+    
+    if (status) {
+      query = query.eq('group_rides.status', status);
+    }
+    
+    // Get total count
+    const { count, error: countError } = await supabase
+      .from('group_ride_members')
+      .select('id', { count: 'exact' })
+      .eq('user_id', user_id);
+    
+    if (countError) throw countError;
+    
+    // Get paginated data
+    const { data, error } = await query
+      .range(offset, offset + limit - 1)
+      .order('joined_at', { ascending: false });
+    
+    if (error) throw error;
+    
+    // Format response
+    const groupRides = data.map(item => ({
+      id: item.group_rides.id,
+      route_id: item.group_rides.route_id,
+      created_by: item.group_rides.created_by,
+      status: item.group_rides.status,
+      created_at: item.group_rides.created_at,
+      updated_at: item.group_rides.updated_at,
+      route: item.group_rides.routes,
+      creator: item.group_rides.profiles,
+      user_role: item.role,
+      joined_at: item.joined_at
+    }));
+    
+    res.json({
+      group_rides: groupRides,
+      pagination: {
+        total: count,
+        page: parseInt(page),
+        limit: parseInt(limit),
+        pages: Math.ceil(count / limit)
+      }
+    });
+  } catch (error) {
+    console.error('[GROUP RIDE] Get user group rides error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// 9. Get User Notifications
+app.get('/notifications/:user_id', async (req, res) => {
+  try {
+    const { user_id } = req.params;
+    const { is_read, page = 1, limit = 20 } = req.query;
+    
+    console.log('[NOTIFICATIONS] Getting user notifications:', { user_id, is_read });
+    
+    // Validate UUID
+    if (!isValidUUID(user_id)) {
+      return res.status(400).json({ error: 'Invalid UUID format' });
+    }
+    
+    const offset = (page - 1) * limit;
+    
+    let query = supabase
+      .from('notifications')
+      .select('*')
+      .eq('user_id', user_id);
+    
+    if (is_read !== undefined) {
+      query = query.eq('is_read', is_read === 'true');
+    }
+    
+    // Get total count
+    const { count, error: countError } = await supabase
+      .from('notifications')
+      .select('id', { count: 'exact' })
+      .eq('user_id', user_id);
+    
+    if (countError) throw countError;
+    
+    // Get paginated data
+    const { data, error } = await query
+      .range(offset, offset + limit - 1)
+      .order('created_at', { ascending: false });
+    
+    if (error) throw error;
+    
+    res.json({
+      notifications: data,
+      pagination: {
+        total: count,
+        page: parseInt(page),
+        limit: parseInt(limit),
+        pages: Math.ceil(count / limit)
+      }
+    });
+  } catch (error) {
+    console.error('[NOTIFICATIONS] Get notifications error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// 10. Mark Notification as Read
+app.put('/notifications/:id/read', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { user_id } = req.body;
+    
+    console.log('[NOTIFICATIONS] Marking notification as read:', { id, user_id });
+    
+    // Validate input
+    if (!user_id) {
+      return res.status(400).json({ error: 'user_id is required' });
+    }
+    
+    if (!isValidUUID(id) || !isValidUUID(user_id)) {
+      return res.status(400).json({ error: 'Invalid UUID format' });
+    }
+    
+    // Check if notification exists and belongs to user
+    const { data: notification, error: notificationError } = await supabase
+      .from('notifications')
+      .select('id, is_read')
+      .eq('id', id)
+      .eq('user_id', user_id)
+      .single();
+      
+    if (notificationError || !notification) {
+      return res.status(404).json({ error: 'Notification not found' });
+    }
+    
+    if (notification.is_read) {
+      return res.status(200).json({ message: 'Notification already marked as read' });
+    }
+    
+    // Mark as read
+    const { error: updateError } = await supabase
+      .from('notifications')
+      .update({ is_read: true })
+      .eq('id', id);
+    
+    if (updateError) throw updateError;
+    
+    console.log('[NOTIFICATIONS] Notification marked as read successfully');
+    
+    res.json({
+      message: 'Notification marked as read'
+    });
+  } catch (error) {
+    console.error('[NOTIFICATIONS] Mark as read error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// USER SEARCH ENDPOINTS
+// Search for users by username or name
+app.get('/users/search', async (req, res) => {
+  try {
+    const { q, page = 1, limit = 10 } = req.query;
+    
+    console.log('[USER SEARCH] Searching users:', { q, page, limit });
+    
+    if (!q || q.trim().length < 2) {
+      return res.status(400).json({ error: 'Search query must be at least 2 characters long' });
+    }
+    
+    const offset = (page - 1) * limit;
+    const searchTerm = `%${q.trim()}%`;
+    
+    // Search in profiles table for username and full_name
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('id, full_name, username, avatar_url, created_at')
+      .or(`username.ilike.${searchTerm},full_name.ilike.${searchTerm}`)
+      .range(offset, offset + limit - 1)
+      .order('created_at', { ascending: false });
+    
+    if (error) throw error;
+    
+    // Get total count for pagination
+    const { count, error: countError } = await supabase
+      .from('profiles')
+      .select('id', { count: 'exact' })
+      .or(`username.ilike.${searchTerm},full_name.ilike.${searchTerm}`);
+    
+    if (countError) throw countError;
+    
+    console.log('[USER SEARCH] Found users:', data?.length || 0);
+    
+    res.json({
+      users: data || [],
+      pagination: {
+        total: count || 0,
+        page: parseInt(page),
+        limit: parseInt(limit),
+        pages: Math.ceil((count || 0) / limit)
+      }
+    });
+  } catch (error) {
+    console.error('[USER SEARCH] Error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Get user profile by ID
+app.get('/users/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    
+    console.log('[USER PROFILE] Getting user profile:', id);
+    
+    if (!isValidUUID(id)) {
+      return res.status(400).json({ error: 'Invalid UUID format' });
+    }
+    
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('id, full_name, username, avatar_url, date_of_birth, fuel_capacity, created_at')
+      .eq('id', id)
+      .single();
+    
+    if (error) {
+      if (error.code === 'PGRST116') {
+        return res.status(404).json({ error: 'User not found' });
+      }
+      throw error;
+    }
+    
+    console.log('[USER PROFILE] User found:', data.username || data.full_name);
+    
+    res.json(data);
+  } catch (error) {
+    console.error('[USER PROFILE] Error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Get user profile by username
+app.get('/users/username/:username', async (req, res) => {
+  try {
+    const { username } = req.params;
+    
+    console.log('[USER PROFILE] Getting user by username:', username);
+    
+    if (!username || username.trim().length < 2) {
+      return res.status(400).json({ error: 'Username must be at least 2 characters long' });
+    }
+    
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('id, full_name, username, avatar_url, date_of_birth, fuel_capacity, created_at')
+      .eq('username', username.trim())
+      .single();
+    
+    if (error) {
+      if (error.code === 'PGRST116') {
+        return res.status(404).json({ error: 'User not found' });
+      }
+      throw error;
+    }
+    
+    console.log('[USER PROFILE] User found by username:', data.username);
+    
+    res.json(data);
+  } catch (error) {
+    console.error('[USER PROFILE] Error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 // Start server
 app.listen(port, '0.0.0.0', () => {
   console.log(`
@@ -1710,6 +2674,23 @@ app.listen(port, '0.0.0.0', () => {
      - GET /user/routes/saved/:user_id (Get saved routes)
      - GET /user/routes/completed/:user_id (Get completed routes)
      - GET /user/routes/status/:user_id/:route_id (Check route status)
+     
+  🚴‍♂️ Group Ride Endpoints:
+     - POST /group-rides (Create group ride)
+     - GET /group-rides/:id (Get group ride details)
+     - POST /group-rides/:id/invite (Invite user to group ride)
+     - POST /group-rides/:id/accept (Accept group ride invitation)
+     - POST /group-rides/:id/reject (Reject group ride invitation)
+     - DELETE /group-rides/:id/leave (Leave group ride)
+     - DELETE /group-rides/:id/cancel (Cancel group ride)
+     - GET /group-rides/user/:user_id (Get user's group rides)
+     - GET /notifications/:user_id (Get user notifications)
+     - PUT /notifications/:id/read (Mark notification as read)
+     
+  👥 User Search Endpoints:
+     - GET /users/search (Search users by username or name)
+     - GET /users/:id (Get user profile by ID)
+     - GET /users/username/:username (Get user profile by username)
      
   🗂️ Categories Endpoints:
      - /categories (List all categories)

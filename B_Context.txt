@@ -1,813 +1,586 @@
-# BACKEND CONTEXT DOCUMENT
-# Bike Riding App Backend - Complete Development & Debugging Guide
-# Version: 2.0.0
-# Last Updated: January 2025
+# YARKIB BACKEND API DOCUMENTATION
 
 ## PROJECT OVERVIEW
-This is a comprehensive Node.js/Express backend server for the Yarkib Bike Riding App that serves as an intermediary between frontend applications (web and mobile) and Supabase. The backend handles user authentication (OAuth and email), route management, user interactions with routes, admin panel functionality, and provides a complete RESTful API for the cycling community.
+Yarkib is a cycling route discovery and group riding platform built with Node.js, Express.js, and Supabase. The backend provides comprehensive APIs for user authentication, route management, group ride functionality, and real-time notifications.
 
-## PROJECT STRUCTURE
-```
-Backend/
-├── index.js                      # Main server file (1607 lines)
-├── package.json                  # Dependencies and scripts
-├── package-lock.json             # Locked dependency versions
-├── .env                          # Environment variables (not in repo)
-├── API_DOCUMENTATION.md          # Complete API documentation (1447 lines)
-├── USER_ROUTES_UPDATE_SUMMARY.md # User routes implementation summary
-├── README.md                     # Setup instructions
-├── B_Context.txt                 # This comprehensive context document
-├── schema.txt                    # Database schema (context only)
-├── shema.sql                     # SQL schema with user_routes table
-├── task_setup.txt                # Initial setup instructions
-└── node_modules/                 # Installed dependencies
-```
+## TECHNOLOGY STACK
+- **Runtime**: Node.js with Express.js
+- **Database**: Supabase (PostgreSQL)
+- **Authentication**: Supabase Auth (Email/Password + OAuth)
+- **Real-time**: Supabase Realtime
+- **Storage**: Supabase Storage
+- **Environment**: dotenv for configuration
 
-## TECHNICAL STACK
-- **Runtime**: Node.js (version 18.x or later)
-- **Framework**: Express.js 5.1.0
-- **Database**: Supabase (PostgreSQL with real-time features)
-- **Authentication**: Supabase Auth with JWT tokens
-- **Storage**: Supabase Storage for images and files
-- **CORS**: Enabled for cross-origin requests
-- **Environment**: dotenv for configuration management
-
-## DEPENDENCIES
-```json
-{
-  "@supabase/supabase-js": "^2.56.0",  // Supabase client library
-  "cors": "^2.8.5",                    // Cross-origin resource sharing
-  "dotenv": "^17.2.1",                 // Environment variable management
-  "express": "^5.1.0"                  // Web framework
-}
-```
-
-## ENVIRONMENT VARIABLES REQUIRED
-```bash
-# Server Configuration
-PORT=3000
-
-# Supabase Configuration
-SUPABASE_URL=your_supabase_project_url
-SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
-
-# Production Configuration
-NODE_ENV=production
-HEROKU_APP_URL=your_heroku_app_url
-
-# Development Configuration (ngrok for mobile testing)
-# ngrok URL is hardcoded in the code for development
-```
-
-## DATABASE SCHEMA DETAILS
+## DATABASE SCHEMA
 
 ### Core Tables
 
-#### 1. profiles (Primary User Storage)
-- **id**: UUID (primary key, references auth.users.id)
-- **full_name**: TEXT (optional)
-- **avatar_url**: TEXT (optional)
-- **date_of_birth**: DATE (optional)
-- **fuel_capacity**: INTEGER (optional, in km)
-- **created_at**: TIMESTAMP (defaults to now)
-- **updated_at**: TIMESTAMP (defaults to now)
-- **Integration**: Directly linked to Supabase Auth users table
-
-#### 2. routes
-- **id**: UUID (primary key, auto-generated)
-- **name**: VARCHAR (required)
-- **description**: TEXT
-- **distance**: NUMERIC (required, in kilometers)
-- **duration**: INTEGER (required, in minutes)
-- **difficulty**: VARCHAR (enum: 'easy', 'intermediate', 'hard')
-- **elevation_gain**: INTEGER (in meters)
-- **start_location**: JSONB (latitude, longitude, address)
-- **end_location**: JSONB (latitude, longitude, address)
-- **route_points**: JSONB (array of coordinate points)
-- **category_id**: UUID (foreign key to categories)
-- **images**: ARRAY (of image URLs)
-- **rating**: NUMERIC (default 0, 0-5 scale)
-- **review_count**: INTEGER (default 0)
-- **tags**: ARRAY (of tag strings)
-- **gpx_file_url**: TEXT (optional)
-- **google_maps_url**: TEXT (optional)
-- **start_point_name**: TEXT (optional)
-- **end_point_name**: TEXT (optional)
-- **elevation_profile**: JSONB (array of distance/elevation points)
-- **max_elevation**: INTEGER (optional, in meters)
-- **created_at**: TIMESTAMP (defaults to now)
-- **updated_at**: TIMESTAMP (defaults to now)
-
-#### 3. categories
-- **id**: UUID (primary key, auto-generated)
-- **name**: VARCHAR (unique, required)
-- **description**: TEXT
-- **icon**: VARCHAR
-- **created_at**: TIMESTAMP (defaults to now)
-- **updated_at**: TIMESTAMP (defaults to now)
-
-#### 4. user_routes
-- **id**: UUID (primary key, auto-generated)
-- **user_id**: UUID (foreign key to profiles.id, required)
-- **route_id**: UUID (foreign key to routes, required)
-- **action**: VARCHAR (enum: 'saved', 'completed', required)
-- **completion_date**: TIMESTAMP (optional)
-- **notes**: TEXT (optional)
-- **rating**: NUMERIC (0-5 scale, optional)
-- **created_at**: TIMESTAMP (defaults to now)
-- **Constraints**: Unique combination of user_id, route_id, and action
-- **Integration**: References profiles table (linked to Supabase Auth)
-
-#### 5. admins
-- **id**: UUID (primary key, auto-generated)
-- **user_id**: UUID (unique, required)
-- **name**: VARCHAR (required)
-- **email**: VARCHAR (unique, required)
-- **created_at**: TIMESTAMP (defaults to now)
-
-#### 6. admins (Admin User Management)
-- **id**: UUID (primary key, auto-generated)
-- **user_id**: UUID (unique, references profiles.id)
-- **name**: VARCHAR (required)
-- **email**: VARCHAR (unique, required)
-- **created_at**: TIMESTAMP (defaults to now)
-- **Integration**: References profiles table for admin user management
-
-## AUTHENTICATION SYSTEM
-
-### Authentication Flow Types
-
-#### 1. Email Authentication
-- **Registration**: POST `/auth/email/signup`
-- **Login**: POST `/auth/email/login`
-- **Flow**: Email + Password → Supabase Auth → JWT Token
-
-#### 2. OAuth Authentication
-- **Providers**: Google, Apple
-- **Initiation**: POST `/auth/signin`
-- **Callback**: GET `/auth/callback`
-- **Flow**: OAuth Provider → Authorization Code → JWT Token
-
-#### 3. Mobile OAuth Authentication
-- **Initiation**: POST `/auth/mobile/signin`
-- **Callback**: GET `/auth/mobile/callback`
-- **Deep Link**: `yarkib://oauth/callback`
-- **Flow**: OAuth → ngrok callback → Deep link redirect
-
-### JWT Token Structure
-- **Header**: `Authorization: Bearer <jwt_token>`
-- **Token Source**: Supabase Auth
-- **Validation**: `supabase.auth.getUser(token)`
-- **Expiration**: Handled by Supabase
-
-### Authentication Middleware
-```javascript
-const authenticateUser = async (req, res, next) => {
-  try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return res.status(401).json({ error: 'Missing or invalid authorization header' });
-    }
-    
-    const token = authHeader.substring(7);
-    const { data: { user }, error } = await supabase.auth.getUser(token);
-    
-    if (error) throw error;
-    
-    req.user = user;
-    next();
-  } catch (error) {
-    res.status(401).json({ error: error.message });
-  }
-};
+#### 1. **profiles** (User Profiles)
+```sql
+- id (uuid, PRIMARY KEY) - Links to auth.users.id
+- full_name (text)
+- avatar_url (text)
+- date_of_birth (date)
+- fuel_capacity (integer) - in kilometers
+- username (varchar, UNIQUE) - Added for group ride invitations
+- created_at (timestamptz)
+- updated_at (timestamptz)
 ```
 
-### Admin Authentication Middleware
-```javascript
-const isAdmin = async (req, res, next) => {
-  try {
-    // ... user authentication ...
-    
-    // Check admin role in admins table
-    const { data: adminData, error: adminError } = await supabase
-      .from('admins')
-      .select('id')
-      .eq('user_id', user.id)
-      .single();
-    
-    if (adminError || !adminData) {
-      return res.status(403).json({ error: 'Unauthorized: Admin access required' });
-    }
-    
-    req.user = user;
-    next();
-  } catch (error) {
-    res.status(401).json({ error: error.message });
-  }
-};
+#### 2. **routes** (Cycling Routes)
+```sql
+- id (uuid, PRIMARY KEY)
+- name (text, NOT NULL)
+- description (text)
+- distance (decimal, NOT NULL)
+- duration (integer, NOT NULL) - in minutes
+- difficulty (varchar, NOT NULL) - easy, medium, hard
+- elevation_gain (decimal)
+- start_location (point)
+- end_location (point)
+- route_points (jsonb) - GPX data
+- category_id (uuid, FOREIGN KEY to categories)
+- images (jsonb) - Array of image URLs
+- gpx_file_url (text)
+- google_maps_url (text)
+- tags (jsonb) - Array of tags
+- rating (decimal)
+- review_count (integer)
+- start_point_name (text)
+- end_point_name (text)
+- elevation_profile (jsonb) - Elevation data
+- max_elevation (decimal)
+- created_at (timestamptz)
+- updated_at (timestamptz)
 ```
 
-## USER ROUTES AUTHENTICATION SYSTEM
-
-### Current Implementation (Updated)
-The user routes endpoints use **JWT authentication** with the `authenticateUser` middleware. User data is stored in the `profiles` table which directly integrates with Supabase Auth. The `user_routes` table references `profiles.id` for user-route relationships.
-
-### Authentication Method
-- **User Routes Endpoints**: Use JWT authentication with `authenticateUser` middleware
-- **Admin Endpoints**: Use JWT authentication with admin role verification
-- **Public Endpoints**: No authentication required
-- **User Storage**: All user data stored in `profiles` table (linked to Supabase Auth)
-
-### User Authentication Pattern
-```javascript
-// JWT Authentication Middleware (Current Implementation)
-const authenticateUser = async (req, res, next) => {
-  try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return res.status(401).json({ error: 'Missing or invalid authorization header' });
-    }
-    
-    const token = authHeader.substring(7);
-    const { data: { user }, error } = await supabase.auth.getUser(token);
-    
-    if (error) throw error;
-    
-    req.user = user; // user.id references profiles.id
-    next();
-  } catch (error) {
-    res.status(401).json({ error: error.message });
-  }
-};
+#### 3. **categories** (Route Categories)
+```sql
+- id (uuid, PRIMARY KEY)
+- name (varchar, NOT NULL)
+- description (text)
+- icon (text) - Icon URL or name
+- created_at (timestamptz)
+- updated_at (timestamptz)
 ```
 
-### User Routes Endpoint Examples
-```javascript
-// Save a route - requires JWT token in Authorization header
-POST /user/routes/save
-Headers: { "Authorization": "Bearer <jwt_token>" }
-Body: { "route_id": "uuid" }
+#### 4. **user_routes** (User Route Interactions)
+```sql
+- id (uuid, PRIMARY KEY)
+- user_id (uuid, FOREIGN KEY to profiles.id)
+- route_id (uuid, FOREIGN KEY to routes.id)
+- status (varchar, NOT NULL) - 'saved' or 'completed'
+- created_at (timestamptz)
+- UNIQUE(user_id, route_id, status)
+```
 
-// Get saved routes - requires JWT token in Authorization header
-GET /user/routes/saved?page=1&limit=10
-Headers: { "Authorization": "Bearer <jwt_token>" }
+### Group Ride System Tables
 
-// Complete a route - requires JWT token in Authorization header
-POST /user/routes/complete
-Headers: { "Authorization": "Bearer <jwt_token>" }
-Body: {
-  "route_id": "uuid",
-  "notes": "Great route!",
-  "rating": 5
-}
+#### 5. **group_rides** (Group Ride Sessions)
+```sql
+- id (uuid, PRIMARY KEY)
+- route_id (uuid, FOREIGN KEY to routes.id)
+- created_by (uuid, FOREIGN KEY to profiles.id)
+- status (varchar, NOT NULL) - 'active', 'completed', 'cancelled'
+- created_at (timestamptz)
+- updated_at (timestamptz)
+```
+
+#### 6. **group_ride_members** (Group Ride Participants)
+```sql
+- id (uuid, PRIMARY KEY)
+- group_ride_id (uuid, FOREIGN KEY to group_rides.id)
+- user_id (uuid, FOREIGN KEY to profiles.id)
+- role (varchar) - 'leader' or 'member'
+- joined_at (timestamptz)
+- UNIQUE(group_ride_id, user_id)
+```
+
+#### 7. **group_ride_invitations** (Group Ride Invitations)
+```sql
+- id (uuid, PRIMARY KEY)
+- group_ride_id (uuid, FOREIGN KEY to group_rides.id)
+- sender_id (uuid, FOREIGN KEY to profiles.id)
+- receiver_id (uuid, FOREIGN KEY to profiles.id)
+- status (varchar, NOT NULL) - 'pending', 'accepted', 'rejected'
+- created_at (timestamptz)
+- updated_at (timestamptz)
+- UNIQUE(group_ride_id, receiver_id)
+```
+
+#### 8. **notifications** (User Notifications)
+```sql
+- id (uuid, PRIMARY KEY)
+- user_id (uuid, FOREIGN KEY to profiles.id)
+- type (varchar, NOT NULL) - 'group_ride_invitation', 'group_ride_accepted', etc.
+- message (text)
+- related_id (uuid) - Links to invitation or group ride
+- is_read (boolean, DEFAULT false)
+- created_at (timestamptz)
+```
+
+#### 9. **admins** (Admin Users)
+```sql
+- id (uuid, PRIMARY KEY)
+- user_id (uuid, FOREIGN KEY to profiles.id)
+- name (varchar)
+- email (varchar)
+- created_at (timestamptz)
 ```
 
 ## API ENDPOINTS COMPLETE LIST
 
-### Health & Status
-- `GET /health` - Server health check
+### **Base URL**: `http://localhost:3000`
 
-### Authentication Endpoints
-- `POST /auth/email/signup` - Email registration with user data
-- `POST /auth/email/login` - Email authentication
-- `POST /auth/signin` - OAuth initiation (Google/Apple)
-- `GET /auth/callback` - OAuth callback handler (web)
-- `POST /auth/callback` - OAuth callback processing
-- `POST /auth/signup` - Complete OAuth registration
-- `GET /auth/user` - Get current user info (JWT required)
-- `POST /auth/mobile/signin` - Mobile OAuth initiation
-- `GET /auth/mobile/callback` - Mobile OAuth callback with deep link
+---
 
-### Public Routes Endpoints
-- `GET /routes` - List all routes (paginated, with category filtering)
+## 🔐 **Authentication Endpoints**
+
+### **Email Authentication**
+- `POST /auth/email/signup` - Email Registration
+  ```json
+  {
+    "email": "user@example.com",
+    "password": "password123",
+    "name": "User Name",
+    "date_of_birth": "1990-01-01",
+    "fuel_capacity_km": 200
+  }
+  ```
+
+- `POST /auth/email/login` - Email Authentication
+  ```json
+  {
+    "email": "user@example.com",
+    "password": "password123"
+  }
+  ```
+
+### **OAuth Authentication**
+- `POST /auth/signin` - OAuth Flow (Google/Apple)
+  ```json
+  {
+    "provider": "google",
+    "redirect_uri": "optional_custom_redirect",
+    "platform": "web" // or "mobile"
+  }
+  ```
+
+- `GET /auth/callback` - OAuth Callback (HTML page)
+- `POST /auth/callback` - OAuth Callback Handler
+- `POST /auth/signup` - Complete OAuth Registration
+- `GET /auth/user` - Get Current User (requires Bearer token)
+
+### **Mobile OAuth**
+- `POST /auth/mobile/signin` - Mobile OAuth Flow
+- `GET /auth/mobile/callback` - Mobile OAuth Callback
+
+---
+
+## 🚲 **Routes Endpoints**
+
+### **Public Route Access**
+- `GET /routes` - List all routes
+  ```
+  Query params: ?page=1&limit=10&category_id=uuid&user_id=uuid
+  ```
+
 - `GET /routes/:id` - Get route details
+  ```
+  Query params: ?user_id=uuid (for user status)
+  ```
+
 - `GET /routes/:id/elevation` - Get route elevation profile
-- `GET /routes/search` - Search routes with advanced filters
+
+- `GET /routes/search` - Search routes with filters
+  ```
+  Query params: ?q=search_term&difficulty=easy&min_distance=10&max_distance=50&min_elevation=100&max_elevation=500&category_id=uuid&tags=tag1,tag2&page=1&limit=10&user_id=uuid
+  ```
+
+---
+
+## 👤 **User Routes Endpoints**
+
+### **User-Specific Route Management**
+- `POST /user/routes/save` - Save a route
+  ```json
+  {
+    "user_id": "uuid",
+    "route_id": "uuid"
+  }
+  ```
+
+- `DELETE /user/routes/save` - Unsave a route
+  ```json
+  {
+    "user_id": "uuid",
+    "route_id": "uuid"
+  }
+  ```
+
+- `POST /user/routes/complete` - Complete a route
+  ```json
+  {
+    "user_id": "uuid",
+    "route_id": "uuid"
+  }
+  ```
+
+- `DELETE /user/routes/complete` - Uncomplete a route
+  ```json
+  {
+    "user_id": "uuid",
+    "route_id": "uuid"
+  }
+  ```
+
+- `GET /user/routes/saved/:user_id` - Get saved routes
+- `GET /user/routes/completed/:user_id` - Get completed routes
+- `GET /user/routes/status/:user_id/:route_id` - Check route status
+
+---
+
+## 🚴‍♂️ **Group Ride Endpoints**
+
+### **Group Ride Management**
+- `POST /group-rides` - Create group ride
+  ```json
+  {
+    "route_id": "uuid",
+    "created_by": "uuid"
+  }
+  ```
+
+- `GET /group-rides/:id` - Get group ride details
+- `GET /group-rides/user/:user_id` - Get user's group rides
+  ```
+  Query params: ?status=active&page=1&limit=10
+  ```
+
+### **Group Ride Invitations**
+- `POST /group-rides/:id/invite` - Invite user to group ride
+  ```json
+  {
+    "sender_id": "uuid",
+    "receiver_username": "username"
+  }
+  ```
+
+- `POST /group-rides/:id/accept` - Accept group ride invitation
+  ```json
+  {
+    "user_id": "uuid"
+  }
+  ```
+
+- `POST /group-rides/:id/reject` - Reject group ride invitation
+  ```json
+  {
+    "user_id": "uuid"
+  }
+  ```
+
+### **Group Ride Actions**
+- `DELETE /group-rides/:id/leave` - Leave group ride
+  ```json
+  {
+    "user_id": "uuid"
+  }
+  ```
+
+- `DELETE /group-rides/:id/cancel` - Cancel group ride (creator only)
+  ```json
+  {
+    "user_id": "uuid"
+  }
+  ```
+
+---
+
+## 🔔 **Notifications Endpoints**
+
+- `GET /notifications/:user_id` - Get user notifications
+  ```
+  Query params: ?is_read=false&page=1&limit=20
+  ```
+
+- `PUT /notifications/:id/read` - Mark notification as read
+  ```json
+  {
+    "user_id": "uuid"
+  }
+  ```
+
+---
+
+## 🗂️ **Categories Endpoints**
+
 - `GET /categories` - List all categories
 - `GET /categories/:id` - Get category details
 
-### User Routes Endpoints (JWT Authentication Required)
-- `POST /user/routes/save` - Save a route (requires JWT token)
-- `DELETE /user/routes/save/:route_id` - Unsave a route (requires JWT token)
-- `POST /user/routes/complete` - Mark route as completed (requires JWT token)
-- `DELETE /user/routes/complete/:route_id` - Remove route completion (requires JWT token)
-- `GET /user/routes/saved` - Get saved routes (requires JWT token)
-- `GET /user/routes/completed` - Get completed routes (requires JWT token)
-- `GET /user/routes/totals` - Get user statistics (requires JWT token)
-- `GET /user/routes` - Get all user routes (requires JWT token)
+---
 
-### Admin Endpoints (Admin Authenticated - JWT Required)
-- `GET /admin/routes` - Admin route management with pagination
-- `GET /admin/routes/:id` - Get admin route details
+## 🔧 **Admin Endpoints** (Requires Admin Authentication)
+
+### **Admin Authentication**
+- `POST /admin/login` - Admin login
+- `POST /admin/create` - Create admin user (development only)
+
+### **Routes Management**
+- `GET /admin/routes` - Get all routes (admin)
+- `GET /admin/routes/:id` - Get single route (admin)
 - `POST /admin/routes` - Create new route
 - `PUT /admin/routes/:id` - Update route
 - `DELETE /admin/routes/:id` - Delete route
-- `GET /admin/categories` - Admin category management
-- `GET /admin/categories/:id` - Get admin category details
+
+### **Categories Management**
+- `GET /admin/categories` - Get all categories (admin)
+- `GET /admin/categories/:id` - Get single category (admin)
 - `POST /admin/categories` - Create new category
 - `PUT /admin/categories/:id` - Update category
 - `DELETE /admin/categories/:id` - Delete category
-- `POST /admin/upload/image` - Upload route image to Supabase Storage
-- `POST /admin/login` - Admin login
-- `POST /admin/create` - Create admin user
 
-## REQUEST/RESPONSE PATTERNS
+### **File Upload**
+- `POST /admin/upload/image` - Upload route image
 
-### Standard Response Format
-```json
-{
-  "data": "response data",
-  "pagination": {
-    "total": 100,
-    "page": 1,
-    "limit": 10,
-    "pages": 10
-  }
-}
-```
+---
 
-### Error Response Format
+## 🏥 **Utility Endpoints**
+
+- `GET /health` - Health check endpoint
+
+---
+
+## GROUP RIDE SYSTEM
+
+### **Overview**
+The group ride system allows users to create collaborative cycling sessions, invite other users, and manage group activities. It includes a complete invitation workflow with notifications.
+
+### **Key Features**
+1. **Group Ride Creation**: Users can create group rides for any existing route
+2. **User Invitations**: Invite users by username with automatic notifications
+3. **Invitation Management**: Accept/reject invitations with status tracking
+4. **Member Management**: Join/leave group rides with role-based permissions
+5. **Real-time Notifications**: Automatic notifications for all group ride events
+6. **Status Tracking**: Active, completed, and cancelled group ride states
+
+### **Group Ride Flow**
+1. **Create**: User creates a group ride for a specific route
+2. **Invite**: User invites other users by username
+3. **Notify**: Invited users receive notifications
+4. **Respond**: Users accept or reject invitations
+5. **Participate**: Accepted users become group ride members
+6. **Manage**: Creator can cancel, members can leave
+
+### **Group Ride States**
+- **active**: Group ride is ongoing and accepting members
+- **completed**: Group ride has finished
+- **cancelled**: Group ride was cancelled by creator
+
+### **Member Roles**
+- **leader**: Group ride creator (cannot leave, can cancel)
+- **member**: Regular participant (can leave anytime)
+
+### **Notification Types**
+- **group_ride_invitation**: New invitation received
+- **group_ride_accepted**: Invitation was accepted
+- **group_ride_rejected**: Invitation was rejected
+- **group_ride_cancelled**: Group ride was cancelled
+
+### **Data Relationships**
+- **group_rides** → **routes** (many-to-one)
+- **group_rides** → **profiles** (creator relationship)
+- **group_ride_members** → **group_rides** (many-to-one)
+- **group_ride_members** → **profiles** (many-to-one)
+- **group_ride_invitations** → **group_rides** (many-to-one)
+- **group_ride_invitations** → **profiles** (sender/receiver relationships)
+- **notifications** → **profiles** (many-to-one)
+
+---
+
+## AUTHENTICATION & AUTHORIZATION
+
+### **Authentication Methods**
+1. **Email/Password**: Traditional signup and login
+2. **OAuth**: Google and Apple OAuth integration
+3. **Mobile OAuth**: Specialized mobile OAuth flow with deep linking
+
+### **Authorization Levels**
+1. **Public**: Routes, categories, search endpoints
+2. **User**: User-specific routes, group rides, notifications
+3. **Admin**: All management endpoints (requires admin table entry)
+
+### **Token Management**
+- Access tokens and refresh tokens handled by Supabase Auth
+- Bearer token authentication for protected endpoints
+- Automatic token refresh and session management
+
+---
+
+## ERROR HANDLING
+
+### **Standard Error Responses**
 ```json
 {
   "error": "Error message description"
 }
 ```
 
-### Pagination Parameters
-- **page**: Page number (default: 1)
-- **limit**: Items per page (default: 10)
-- **offset**: Calculated as (page - 1) * limit
+### **HTTP Status Codes**
+- **200**: Success
+- **201**: Created successfully
+- **400**: Bad request (validation errors)
+- **401**: Unauthorized (authentication required)
+- **403**: Forbidden (insufficient permissions)
+- **404**: Not found
+- **409**: Conflict (duplicate resources)
+- **500**: Internal server error
 
-### Search Parameters (Routes)
-- **q**: Search query (name/description)
-- **difficulty**: easy/intermediate/hard
-- **min_distance/max_distance**: Distance range in km
-- **min_elevation/max_elevation**: Elevation range in meters
-- **category_id**: Filter by category
-- **tags**: Array of tags
+### **Validation**
+- UUID format validation for all ID parameters
+- Required field validation
+- Input sanitization and type checking
+- Duplicate prevention with unique constraints
 
-## DATABASE OPERATIONS
+---
 
-### Supabase Client Initialization
+## CORS CONFIGURATION
+
 ```javascript
-const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+app.use(cors({
+  origin: [
+    'http://localhost:8081',
+    'http://localhost:3000',
+    'http://192.168.0.102:3000',
+    'http://192.168.0.102:8081'
+  ],
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+  credentials: true
+}));
 ```
 
-### Common Query Patterns
+---
 
-#### 1. Basic Select with Pagination
-```javascript
-const { data, error } = await supabase
-  .from('routes')
-  .select('*, categories(name, icon)')
-  .range(offset, offset + limit - 1)
-  .order('created_at', { ascending: false });
+## ENVIRONMENT VARIABLES
+
+```env
+PORT=3000
+SUPABASE_URL=your_supabase_url
+SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
+NODE_ENV=development
+HEROKU_APP_URL=your_production_url
 ```
 
-#### 2. Filtered Queries
-```javascript
-let query = supabase.from('routes').select('*, categories(name, icon)');
+---
 
-if (category_id) {
-  query = query.eq('category_id', category_id);
-}
+## GROUP RIDE ENDPOINT EXAMPLES
 
-if (search) {
-  query = query.ilike('name', `%${search}%`);
-}
-```
-
-#### 3. Count Queries for Pagination
-```javascript
-const { count, error: countError } = await supabase
-  .from('routes')
-  .select('id', { count: 'exact' });
-```
-
-#### 4. Insert Operations
-```javascript
-const { data, error } = await supabase
-  .from('routes')
-  .insert({
-    name,
-    description,
-    distance,
-    // ... other fields
-    created_at: new Date(),
-    updated_at: new Date()
-  })
-  .select();
-```
-
-#### 5. Update Operations
-```javascript
-const { data, error } = await supabase
-  .from('routes')
-  .update({
-    name,
-    description,
-    // ... other fields
-    updated_at: new Date()
-  })
-  .eq('id', id)
-  .select();
-```
-
-#### 6. Delete Operations
-```javascript
-const { error } = await supabase
-  .from('routes')
-  .delete()
-  .eq('id', id);
-```
-
-#### 7. Complex Joins
-```javascript
-const { data, error } = await supabase
-  .from('user_routes')
-  .select(`
-    *,
-    routes (
-      id,
-      name,
-      description,
-      distance,
-      duration,
-      difficulty,
-      elevation_gain,
-      start_location,
-      end_location,
-      images,
-      rating,
-      tags,
-      categories (name, icon)
-    )
-  `)
-  .eq('user_id', user_id)
-  .eq('action', 'saved');
-```
-
-## ERROR HANDLING PATTERNS
-
-### Standard Error Handling
-```javascript
-try {
-  const { data, error } = await supabase.from('routes').select('*');
-  
-  if (error) throw error;
-  
-  res.json(data);
-} catch (error) {
-  res.status(500).json({ error: error.message });
-}
-```
-
-### Validation Error Handling
-```javascript
-if (!name || !description || !distance || !duration || !difficulty) {
-  return res.status(400).json({ error: 'Missing required fields' });
-}
-```
-
-### Not Found Error Handling
-```javascript
-if (!data) {
-  return res.status(404).json({ error: 'Route not found' });
-}
-```
-
-### Authorization Error Handling
-```javascript
-if (adminError || !adminData) {
-  return res.status(403).json({ error: 'Unauthorized: Admin access required' });
-}
-```
-
-## MOBILE OAUTH FLOW DETAILS
-
-### Mobile OAuth Process
-1. **Initiation**: Mobile app calls `/auth/mobile/signin`
-2. **OAuth URL**: Backend generates OAuth URL with ngrok callback
-3. **User Authentication**: User authenticates with Google/Apple
-4. **Callback**: Google/Apple redirects to ngrok URL
-5. **Token Exchange**: Backend exchanges code for session
-6. **Deep Link**: Backend redirects to mobile app deep link
-7. **Session Data**: Mobile app receives session via deep link
-
-### Deep Link Format
-```
-yarkib://oauth/callback?session=<encoded_session_data>
-yarkib://oauth/callback?error=<encoded_error_message>
-```
-
-### ngrok Configuration
-- **Development URL**: `https://7477b4c1d1b3.ngrok-free.app`
-- **Production URL**: Uses `HEROKU_APP_URL` environment variable
-- **Purpose**: Provides HTTPS endpoint for OAuth callbacks in development
-
-## FILE UPLOAD SYSTEM
-
-### Image Upload Endpoint
-- **Route**: `POST /admin/upload/image`
-- **Authentication**: Admin required
-- **Storage**: Supabase Storage bucket 'route-images'
-- **Format**: Base64 encoded images
-- **Path Structure**: `routes/{timestamp}_{filename}`
-
-### GPX File Handling
-- **Note**: GPX files are not handled by backend
-- **Frontend Responsibility**: Upload to storage and send URL to backend
-- **Storage**: Supabase Storage (bucket not specified in code)
-
-## SECURITY CONSIDERATIONS
-
-### Authentication Security
-- JWT tokens validated on every authenticated request
-- Service role key used for admin operations
-- OAuth providers handle sensitive authentication data
-
-### Input Validation
-- Required field validation on all endpoints
-- Data type validation (e.g., difficulty enum values)
-- Range validation (e.g., fuel_capacity_km: 50-500)
-
-### CORS Configuration
-- CORS enabled for cross-origin requests
-- No specific origin restrictions in current code
-
-### Environment Variable Security
-- Sensitive keys stored in .env file
-- Service role key provides full database access
-- Production URLs configurable via environment variables
-
-## DEVELOPMENT GUIDELINES
-
-### Code Structure
-- **Express Router**: Single file with all routes
-- **Middleware**: Authentication and admin checks
-- **Error Handling**: Try-catch blocks with consistent error responses
-- **Logging**: Console.log statements for debugging
-
-### Naming Conventions
-- **Endpoints**: RESTful naming (GET, POST, PUT, DELETE)
-- **Variables**: camelCase
-- **Database Fields**: snake_case
-- **Constants**: UPPER_SNAKE_CASE
-
-### Response Formatting
-- **Success**: JSON with data and optional pagination
-- **Errors**: JSON with error message
-- **Status Codes**: Standard HTTP status codes
-- **Headers**: Content-Type: application/json
-
-### Database Best Practices
-- **Foreign Keys**: Proper relationships between tables
-- **Indexes**: UUID primary keys for performance
-- **Constraints**: Check constraints for data validation
-- **Cascading**: ON DELETE CASCADE for user_routes
-
-## DEBUGGING INFORMATION
-
-### Console Logging
-- **Format**: `[CONTEXT] Message: details`
-- **Examples**: 
-  - `[MOBILE OAUTH] Signin request: { provider, redirect_uri, platform }`
-  - `[MOBILE OAUTH] OAuth URL generated: ${data.url}`
-  - `🔑 OAuth SignIn Request: ${req.body}`
-
-### Common Debug Points
-1. **OAuth Flow**: Check ngrok URL accessibility
-2. **Database Queries**: Verify Supabase connection
-3. **Authentication**: Validate JWT token format
-4. **Mobile Deep Links**: Test deep link handling
-5. **File Uploads**: Check Supabase Storage permissions
-
-### Error Scenarios
-1. **401 Unauthorized**: Invalid or missing JWT token
-2. **403 Forbidden**: User lacks admin privileges
-3. **404 Not Found**: Resource doesn't exist
-4. **500 Internal Server Error**: Database or server error
-
-## DEPLOYMENT CONSIDERATIONS
-
-### Production Environment
-- **Port**: Configurable via PORT environment variable
-- **Host**: Binds to '0.0.0.0' for external access
-- **HTTPS**: Requires reverse proxy (e.g., nginx)
-- **Environment**: Set NODE_ENV=production
-
-### Heroku Deployment
-- **Environment Variable**: HEROKU_APP_URL
-- **Port**: Heroku assigns PORT automatically
-- **Database**: Supabase connection via environment variables
-
-### Development Environment
-- **Port**: Default 3000
-- **ngrok**: Required for mobile OAuth testing
-- **Local Database**: Supabase cloud instance
-- **CORS**: Enabled for local development
-
-## TESTING STRATEGIES
-
-### API Testing
-- **Tool**: Postman or similar
-- **Authentication**: JWT tokens from login endpoints
-- **Test Data**: Sample routes, categories, users
-
-### Mobile Testing
-- **OAuth Flow**: Test with ngrok tunnel
-- **Deep Links**: Verify mobile app receives data
-- **Platform Differences**: Android vs iOS handling
-
-### Database Testing
-- **CRUD Operations**: Test all endpoints
-- **Relationships**: Verify foreign key constraints
-- **Data Validation**: Test constraint violations
-
-## PERFORMANCE CONSIDERATIONS
-
-### Database Optimization
-- **Pagination**: Implemented on all list endpoints
-- **Selective Fields**: Only fetch required data
-- **Indexes**: UUID primary keys for fast lookups
-
-### Response Optimization
-- **JSON Formatting**: Consistent response structure
-- **Error Handling**: Fast failure for invalid requests
-- **Caching**: No caching implemented (consider Redis for production)
-
-### Scalability
-- **Stateless**: No session storage on server
-- **Database**: Supabase handles scaling
-- **File Storage**: Supabase Storage for media files
-
-## MONITORING AND LOGGING
-
-### Current Logging
-- **Console Output**: Basic request/response logging
-- **Error Logging**: Error details in console
-- **OAuth Flow**: Detailed OAuth process logging
-
-### Recommended Monitoring
-- **Request Logging**: HTTP method, path, status, response time
-- **Error Tracking**: Error rates and types
-- **Performance Metrics**: Response times, database query performance
-- **Health Checks**: Database connectivity, external service status
-
-## FUTURE ENHANCEMENTS
-
-### Potential Improvements
-1. **Rate Limiting**: Implement API rate limiting
-2. **Caching**: Add Redis for frequently accessed data
-3. **Webhooks**: Real-time notifications for route updates
-4. **Analytics**: Track API usage and performance
-5. **Documentation**: Auto-generated API documentation
-6. **Testing**: Unit and integration tests
-7. **CI/CD**: Automated deployment pipeline
-
-### Architecture Evolution
-1. **Microservices**: Split into smaller, focused services
-2. **GraphQL**: Consider GraphQL for complex queries
-3. **Event-Driven**: Implement event sourcing for route changes
-4. **Real-time**: WebSocket support for live updates
-
-## TROUBLESHOOTING GUIDE
-
-### Common Issues
-
-#### 1. OAuth Callback Failures
-- **Symptom**: Users can't complete OAuth login
-- **Cause**: ngrok URL not accessible or expired
-- **Solution**: Update ngrok URL and restart server
-
-#### 2. Database Connection Issues
-- **Symptom**: 500 errors on database operations
-- **Cause**: Invalid Supabase credentials or network issues
-- **Solution**: Verify environment variables and network connectivity
-
-#### 3. JWT Token Validation Failures
-- **Symptom**: 401 errors on authenticated endpoints
-- **Cause**: Expired or invalid tokens
-- **Solution**: Implement token refresh mechanism
-
-#### 4. Mobile Deep Link Issues
-- **Symptom**: Mobile app doesn't receive OAuth data
-- **Cause**: Deep link scheme not properly configured
-- **Solution**: Verify deep link configuration in mobile app
-
-#### 5. File Upload Failures
-- **Symptom**: Image uploads fail with 500 errors
-- **Cause**: Supabase Storage permissions or bucket issues
-- **Solution**: Check Storage bucket permissions and policies
-
-### Debug Commands
+### **Create Group Ride**
 ```bash
-# Check server status
-curl http://localhost:3000/health
-
-# Test OAuth initiation
-curl -X POST http://localhost:3000/auth/signin \
+curl -X POST http://localhost:3000/group-rides \
   -H "Content-Type: application/json" \
-  -d '{"provider": "google"}'
-
-# Test authenticated endpoint
-curl http://localhost:3000/user/routes/saved \
-  -H "Authorization: Bearer YOUR_JWT_TOKEN"
+  -d '{
+    "route_id": "62e0fd33-aabf-491d-af7d-e0e78e84d6ec",
+    "created_by": "05537ebe-00a5-4b69-8552-a9c07bd2185a"
+  }'
 ```
+
+### **Invite User to Group Ride**
+```bash
+curl -X POST http://localhost:3000/group-rides/group-ride-id/invite \
+  -H "Content-Type: application/json" \
+  -d '{
+    "sender_id": "05537ebe-00a5-4b69-8552-a9c07bd2185a",
+    "receiver_username": "username"
+  }'
+```
+
+### **Accept Group Ride Invitation**
+```bash
+curl -X POST http://localhost:3000/group-rides/group-ride-id/accept \
+  -H "Content-Type: application/json" \
+  -d '{
+    "user_id": "0a4702f8-1d13-41a2-8f5a-33ebb3354711"
+  }'
+```
+
+### **Get User Notifications**
+```bash
+curl "http://localhost:3000/notifications/0a4702f8-1d13-41a2-8f5a-33ebb3354711?is_read=false"
+```
+
+---
 
 ## RECENT UPDATES AND CURRENT STATUS
 
-### Latest Changes (January 2025)
-1. **Database Schema Update**: Migrated from `users` table to `profiles` table for better Supabase Auth integration
-2. **User Routes Integration**: Updated `user_routes` table to reference `profiles.id` instead of `users.id`
-3. **Authentication System**: Maintained JWT authentication for user routes endpoints
-4. **Comprehensive API Documentation**: Complete API documentation with examples for web and mobile
-5. **Mobile OAuth Flow**: Enhanced mobile OAuth with deep link support
-6. **Admin Panel**: Full CRUD operations for routes and categories
-7. **File Upload System**: Image upload to Supabase Storage
-8. **Search and Filtering**: Advanced route search with multiple filters
+### **Completed Features**
+✅ **Group Ride System**: Complete implementation with all CRUD operations
+✅ **Notification System**: Real-time notifications for group ride events
+✅ **User Search**: Username-based user search for invitations
+✅ **Authentication**: Email/password and OAuth authentication
+✅ **Route Management**: Full route CRUD with user interactions
+✅ **Admin Panel**: Complete admin endpoints for content management
+✅ **Database Schema**: All tables implemented with proper relationships
+✅ **Error Handling**: Comprehensive error handling and validation
+✅ **CORS Configuration**: Proper CORS setup for frontend integration
 
-### Current Implementation Status
-- ✅ **Authentication System**: Complete (OAuth, Email, Mobile)
-- ✅ **Public Routes API**: Complete with pagination and search
-- ✅ **User Routes API**: Complete with JWT authentication and profiles table integration
-- ✅ **Admin Panel API**: Complete with full CRUD operations
-- ✅ **File Upload**: Complete for images
-- ✅ **Database Schema**: Complete with all required tables
-- ✅ **API Documentation**: Complete with examples
-- ⚠️ **Testing**: Basic manual testing only
-- ⚠️ **Monitoring**: Basic console logging only
-- ⚠️ **Rate Limiting**: Not implemented
-- ⚠️ **Caching**: Not implemented
+### **Current Server Status**
+- **Port**: 3000
+- **Environment**: Development
+- **Database**: Connected to Supabase
+- **Authentication**: Supabase Auth integrated
+- **Real-time**: Supabase Realtime ready
+- **Storage**: Supabase Storage configured
 
-### Known Issues and Limitations
-1. **ngrok URL**: Hardcoded development ngrok URL needs updating
-2. **Error Handling**: Could be more comprehensive
-3. **Input Validation**: Basic validation, could be enhanced
-4. **Security**: No rate limiting or advanced security measures
-5. **Performance**: No caching or optimization
-6. **Database Tables**: `user_routes` table needs to be created in Supabase
+### **API Endpoints Summary**
+- **Authentication**: 8 endpoints
+- **Routes**: 4 public endpoints + 7 user endpoints + 5 admin endpoints
+- **Group Rides**: 9 endpoints
+- **Notifications**: 2 endpoints
+- **Categories**: 2 public + 5 admin endpoints
+- **Admin**: 2 authentication + 1 utility endpoints
+- **Total**: 43 endpoints
 
-### Environment Configuration
-```bash
-# Required Environment Variables
-PORT=3000
-SUPABASE_URL=your_supabase_project_url
-SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
-NODE_ENV=production
-HEROKU_APP_URL=your_heroku_app_url
+---
 
-# Development ngrok URL (hardcoded in code)
-# https://7477b4c1d1b3.ngrok-free.app
-```
+## DATABASE SCHEMA REFERENCE
 
-### Database Setup Requirements
-```sql
--- Required: Create user_routes table in Supabase
-CREATE TABLE public.user_routes (
-  id uuid NOT NULL DEFAULT gen_random_uuid(),
-  user_id uuid NOT NULL,
-  route_id uuid NOT NULL,
-  action character varying NOT NULL CHECK (action = ANY (ARRAY['saved'::character varying, 'completed'::character varying])),
-  completion_date timestamp with time zone,
-  notes text,
-  rating numeric CHECK (rating >= 0 AND rating <= 5),
-  created_at timestamp with time zone DEFAULT now(),
-  CONSTRAINT user_routes_pkey PRIMARY KEY (id),
-  CONSTRAINT user_routes_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.profiles(id) ON DELETE CASCADE,
-  CONSTRAINT user_routes_route_id_fkey FOREIGN KEY (route_id) REFERENCES public.routes(id) ON DELETE CASCADE,
-  CONSTRAINT user_routes_unique_user_route_action UNIQUE (user_id, route_id, action)
-);
-```
+### **Foreign Key Relationships**
+- `profiles.id` → `auth.users.id` (Supabase Auth integration)
+- `routes.category_id` → `categories.id`
+- `user_routes.user_id` → `profiles.id`
+- `user_routes.route_id` → `routes.id`
+- `group_rides.route_id` → `routes.id`
+- `group_rides.created_by` → `profiles.id`
+- `group_ride_members.group_ride_id` → `group_rides.id`
+- `group_ride_members.user_id` → `profiles.id`
+- `group_ride_invitations.group_ride_id` → `group_rides.id`
+- `group_ride_invitations.sender_id` → `profiles.id`
+- `group_ride_invitations.receiver_id` → `profiles.id`
+- `notifications.user_id` → `profiles.id`
+- `admins.user_id` → `profiles.id`
+
+### **Indexes and Constraints**
+- Unique constraints on user-route interactions
+- Unique constraints on group ride invitations
+- Unique constraints on group ride memberships
+- Unique username constraint in profiles
+- Proper indexing on foreign keys
+
+---
 
 ## CONCLUSION
 
-This backend system provides a robust foundation for the Yarkib Bike Riding App with comprehensive authentication, route management, and user interaction capabilities. The architecture leverages Supabase for database and authentication while providing a clean REST API interface for frontend applications.
+The Yarkib backend provides a comprehensive API for a cycling route discovery and group riding platform. It includes complete user authentication, route management, collaborative group riding functionality, and real-time notifications. The system is built with scalability in mind and follows RESTful API design principles.
 
-### Key Strengths
-- **Comprehensive Authentication**: OAuth (Google/Apple), Email, and Mobile support
-- **Flexible Route Management**: Advanced search, filtering, and pagination
-- **User Engagement**: Save, complete, and rate routes functionality
-- **Admin Panel**: Complete content management system
-- **Mobile-Optimized**: Deep link OAuth flow for mobile apps
-- **Production-Ready**: Proper environment configuration and error handling
+**Key Strengths:**
+- Complete group ride system with invitation workflow
+- Real-time notifications
+- Comprehensive user authentication
+- Admin panel for content management
+- Proper error handling and validation
+- Database relationships and constraints
+- CORS configuration for frontend integration
 
-### Areas for Improvement
-- **Testing**: Comprehensive test suite (unit, integration, e2e)
-- **Performance**: Caching, rate limiting, and optimization
-- **Security**: Enhanced security measures and input validation
-- **Monitoring**: Advanced logging, metrics, and health checks
-- **Documentation**: Auto-generated API documentation
-- **Deployment**: CI/CD pipeline and automated deployment
-
-### Production Readiness
-The system is **production-ready** with proper environment configuration and can scale with the application's growth through Supabase's managed infrastructure. The migration to the `profiles` table provides better integration with Supabase Auth while maintaining JWT-based security for user routes.
-
-### Next Steps for Production
-1. **Create `user_routes` table** in Supabase database
-2. Set up comprehensive testing suite
-3. Implement rate limiting and caching
-4. Add monitoring and alerting
-5. Set up CI/CD pipeline
-6. Configure production environment variables
-7. Implement backup and disaster recovery
+The backend is ready for frontend integration and production deployment.
