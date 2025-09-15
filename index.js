@@ -1815,7 +1815,7 @@ app.get('/group-rides/:id', async (req, res) => {
       return res.status(404).json({ error: 'Group ride not found' });
     }
     
-    // Get members
+    // Get members (these are users who have joined/accepted)
     const { data: members, error: membersError } = await supabase
       .from('group_ride_members')
       .select(`
@@ -1834,8 +1834,8 @@ app.get('/group-rides/:id', async (req, res) => {
     
     if (membersError) throw membersError;
     
-    // Get pending invitations
-    const { data: invitations, error: invitationsError } = await supabase
+    // Get ALL invitations (pending, accepted, rejected) to count statuses
+    const { data: allInvitations, error: invitationsError } = await supabase
       .from('group_ride_invitations')
       .select(`
         id,
@@ -1854,15 +1854,38 @@ app.get('/group-rides/:id', async (req, res) => {
           avatar_url
         )
       `)
-      .eq('group_ride_id', id)
-      .eq('status', 'pending');
+      .eq('group_ride_id', id);
     
     if (invitationsError) throw invitationsError;
+    
+    // Calculate status counts
+    const acceptedCount = members.length; // All members have joined (have joined_at timestamp)
+    const pendingCount = allInvitations.filter(inv => inv.status === 'pending').length;
+    const rejectedCount = allInvitations.filter(inv => inv.status === 'rejected').length;
+    const totalParticipants = acceptedCount + pendingCount + rejectedCount;
+    
+    // Find the ride leader (creator)
+    const rideLeader = members.find(member => member.role === 'leader');
+    
+    console.log('[GROUP RIDE] Status counts:', {
+      total: totalParticipants,
+      accepted: acceptedCount,
+      pending: pendingCount,
+      rejected: rejectedCount
+    });
     
     res.json({
       ...groupRide,
       members,
-      pending_invitations: invitations
+      pending_invitations: allInvitations.filter(inv => inv.status === 'pending'),
+      status_counts: {
+        total: totalParticipants,
+        accepted: acceptedCount,
+        pending: pendingCount,
+        rejected: rejectedCount
+      },
+      ride_leader: rideLeader,
+      organizer: groupRide.profiles // The creator
     });
   } catch (error) {
     console.error('[GROUP RIDE] Get details error:', error);
