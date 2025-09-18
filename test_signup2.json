@@ -1,0 +1,8 @@
+{
+  "email": "newtestuser123@gmail.com",
+  "password": "testpassword123",
+  "name": "New Test User",
+  "username": "newtestuser123",
+  "date_of_birth": "1990-01-01",
+  "fuel_capacity_km": 50
+}

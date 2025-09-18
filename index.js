@@ -192,14 +192,37 @@ app.post('/auth/signin', async (req, res) => {
 // Email registration endpoint
 app.post('/auth/email/signup', async (req, res) => {
   console.log('📧 Email Signup Request:', req.body);
-  const { email, password, name, date_of_birth, fuel_capacity_km } = req.body;
+  const { email, password, name, username, date_of_birth, fuel_capacity_km } = req.body;
   
-  if (!email || !password || !name) {
+  if (!email || !password || !name || !username) {
     console.log('❌ Email Signup Error: Missing required fields');
-    return res.status(400).json({ error: 'Email, password and name are required' });
+    return res.status(400).json({ error: 'Email, password, name and username are required' });
+  }
+  
+  // Validate username format
+  if (!/^[a-zA-Z0-9_]+$/.test(username)) {
+    console.log('❌ Email Signup Error: Invalid username format');
+    return res.status(400).json({ error: 'Username can only contain letters, numbers, and underscores' });
+  }
+  
+  if (username.length < 3 || username.length > 20) {
+    console.log('❌ Email Signup Error: Invalid username length');
+    return res.status(400).json({ error: 'Username must be between 3 and 20 characters' });
   }
   
   try {
+    // Check if username already exists
+    const { data: existingUser, error: usernameError } = await supabase
+      .from('profiles')
+      .select('id')
+      .eq('username', username)
+      .single();
+      
+    if (existingUser) {
+      console.log('❌ Email Signup Error: Username already taken');
+      return res.status(409).json({ error: 'Username is already taken' });
+    }
+    
     console.log('🔐 Attempting to create user with Supabase Auth');
     // Create user with Supabase Auth
     const { data, error } = await supabase.auth.signUp({
@@ -220,23 +243,78 @@ app.post('/auth/email/signup', async (req, res) => {
     // Add additional user data to profiles table
     if (data.user) {
       console.log('📝 Adding user data to profiles table');
-      await supabase.from('profiles').insert({
+      console.log('📝 User ID:', data.user.id);
+      console.log('📝 Username:', username);
+      console.log('📝 Full name:', name);
+      
+      const { error: insertError } = await supabase.from('profiles').insert({
         id: data.user.id,
         full_name: name,
+        username: username,
+        email: email,
         date_of_birth,
         fuel_capacity: fuel_capacity_km
       });
+      
+      if (insertError) {
+        console.log('❌ Database Insert Error:', insertError);
+        console.log('❌ Error details:', JSON.stringify(insertError, null, 2));
+        throw insertError;
+      }
+      
       console.log('✅ User data added to profiles table');
     }
     
     console.log('🎉 Email registration complete for:', email);
     res.json({ 
       message: 'Registration successful. Please check your email to confirm your account.',
-      user: data.user
+      user: data.user,
+      session: data.session  // Add session if available
     });
   } catch (error) {
     console.log('❌ Email Signup Error:', error.message);
+    console.log('❌ Full Error:', JSON.stringify(error, null, 2));
     res.status(500).json({ error: error.message });
+  }
+});
+
+// Check username availability
+app.get('/auth/username/check/:username', async (req, res) => {
+  try {
+    const { username } = req.params;
+    
+    console.log('[USERNAME CHECK] Checking availability:', username);
+    
+    if (!username || username.trim().length < 3) {
+      return res.status(400).json({ error: 'Username must be at least 3 characters long' });
+    }
+    
+    if (!/^[a-zA-Z0-9_]+$/.test(username)) {
+      return res.status(400).json({ error: 'Username can only contain letters, numbers, and underscores' });
+    }
+    
+    // Check if username exists
+    const { data: existingUser, error } = await supabase
+      .from('profiles')
+      .select('id')
+      .eq('username', username.trim())
+      .single();
+      
+    if (error && error.code !== 'PGRST116') { // PGRST116 is "no rows returned" error
+      throw error;
+    }
+    
+    const isAvailable = !existingUser;
+    
+    console.log('[USERNAME CHECK] Username available:', isAvailable);
+    
+    res.json({ 
+      available: isAvailable,
+      username: username.trim()
+    });
+  } catch (error) {
+    console.error('[USERNAME CHECK] Error:', error);
+    res.status(500).json({ error: 'Internal server error' });
   }
 });
 
@@ -440,6 +518,7 @@ app.post('/auth/signup', async (req, res) => {
     await supabase.from('profiles').insert({
       id: user.id,
       full_name: name,
+      email: user.email,
       date_of_birth,
       fuel_capacity: fuel_capacity_km
     });
@@ -2667,6 +2746,147 @@ app.get('/users/username/:username', async (req, res) => {
   }
 });
 
+// Search users by email (Note: This requires email column in profiles table)
+app.get('/users/search/email', async (req, res) => {
+  try {
+    const { email, page = 1, limit = 10 } = req.query;
+    
+    console.log('[USER EMAIL SEARCH] Searching users by email:', { email, page, limit });
+    
+    if (!email || email.trim().length < 3) {
+      return res.status(400).json({ error: 'Email must be at least 3 characters long' });
+    }
+    
+    // Basic email format validation
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(email.trim())) {
+      return res.status(400).json({ error: 'Invalid email format' });
+    }
+    
+    const offset = (page - 1) * limit;
+    const searchTerm = `%${email.trim()}%`;
+    
+    // Search in profiles table for email (requires email column to be added)
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('id, full_name, username, avatar_url, date_of_birth, fuel_capacity, created_at, email')
+      .ilike('email', searchTerm)
+      .range(offset, offset + limit - 1)
+      .order('created_at', { ascending: false });
+    
+    if (error) {
+      console.log('[USER EMAIL SEARCH] Error:', error);
+      return res.status(500).json({ error: 'Database error: ' + error.message });
+    }
+    
+    // Get total count for pagination
+    const { count, error: countError } = await supabase
+      .from('profiles')
+      .select('id', { count: 'exact' })
+      .ilike('email', searchTerm);
+    
+    if (countError) {
+      console.log('[USER EMAIL SEARCH] Count Error:', countError);
+    }
+    
+    console.log('[USER EMAIL SEARCH] Found users:', data?.length || 0);
+    
+    res.json({
+      users: data || [],
+      pagination: {
+        total: count || 0,
+        page: parseInt(page),
+        limit: parseInt(limit),
+        pages: Math.ceil((count || 0) / limit)
+      }
+    });
+  } catch (error) {
+    console.error('[USER EMAIL SEARCH] Error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Get user profile by email (Note: This requires email to be stored in profiles table)
+app.get('/users/email/:email', async (req, res) => {
+  try {
+    const { email } = req.params;
+    
+    console.log('[USER PROFILE] Getting user by email:', email);
+    
+    if (!email || email.trim().length < 3) {
+      return res.status(400).json({ error: 'Email must be at least 3 characters long' });
+    }
+    
+    // Basic email format validation
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(email.trim())) {
+      return res.status(400).json({ error: 'Invalid email format' });
+    }
+    
+    // Search in profiles table for exact email match (requires email column)
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('id, full_name, username, avatar_url, date_of_birth, fuel_capacity, created_at, email')
+      .eq('email', email.trim())
+      .single();
+    
+    if (error) {
+      if (error.code === 'PGRST116') {
+        return res.status(404).json({ error: 'User not found' });
+      }
+      console.log('[USER PROFILE] Error:', error);
+      return res.status(500).json({ error: 'Database error: ' + error.message });
+    }
+    
+    console.log('[USER PROFILE] User found by email:', data.email);
+    
+    res.json(data);
+  } catch (error) {
+    console.error('[USER PROFILE] Error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Check username availability
+app.get('/auth/username/check/:username', async (req, res) => {
+  try {
+    const { username } = req.params;
+    
+    console.log('[USERNAME CHECK] Checking availability:', username);
+    
+    if (!username || username.trim().length < 3) {
+      return res.status(400).json({ error: 'Username must be at least 3 characters long' });
+    }
+    
+    if (!/^[a-zA-Z0-9_]+$/.test(username)) {
+      return res.status(400).json({ error: 'Username can only contain letters, numbers, and underscores' });
+    }
+    
+    // Check if username exists
+    const { data: existingUser, error } = await supabase
+      .from('profiles')
+      .select('id')
+      .eq('username', username.trim())
+      .single();
+      
+    if (error && error.code !== 'PGRST116') { // PGRST116 is "no rows returned" error
+      throw error;
+    }
+    
+    const isAvailable = !existingUser;
+    
+    console.log('[USERNAME CHECK] Username available:', isAvailable);
+    
+    res.json({ 
+      available: isAvailable,
+      username: username.trim()
+    });
+  } catch (error) {
+    console.error('[USERNAME CHECK] Error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 // Start server
 app.listen(port, '0.0.0.0', () => {
   console.log(`
@@ -2676,6 +2896,7 @@ app.listen(port, '0.0.0.0', () => {
   📍 Authentication Endpoints:
      - /auth/email/signup (Email Registration)
      - /auth/email/login (Email Authentication)
+     - /auth/username/check/:username (Check Username Availability)
      - /auth/signin (OAuth Flow)
      - /auth/callback (OAuth Callback)
      - /auth/signup (Complete OAuth Registration)
@@ -2712,8 +2933,10 @@ app.listen(port, '0.0.0.0', () => {
      
   👥 User Search Endpoints:
      - GET /users/search (Search users by username or name)
+     - GET /users/search/email (Search users by email)
      - GET /users/:id (Get user profile by ID)
      - GET /users/username/:username (Get user profile by username)
+     - GET /users/email/:email (Get user profile by email)
      
   🗂️ Categories Endpoints:
      - /categories (List all categories)
