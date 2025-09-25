@@ -572,7 +572,7 @@ app.get('/categories/:id', async (req, res) => {
 // Routes endpoints
 app.get('/routes', async (req, res) => {
   try {
-    const { page = 1, limit = 10, category_id, user_id } = req.query;
+    const { page = 1, limit = 10, category_id, user_id, state } = req.query;
     const offset = (page - 1) * limit;
     
     let query = supabase.from('routes').select('*, categories(name, icon)');
@@ -580,12 +580,18 @@ app.get('/routes', async (req, res) => {
     if (category_id) {
       query = query.eq('category_id', category_id);
     }
+    if (state) {
+      query = query.eq('state', state);
+    }
     
     // Get total count for pagination - apply same filters as data query
     let countQuery = supabase.from('routes').select('id', { count: 'exact' });
     
     if (category_id) {
       countQuery = countQuery.eq('category_id', category_id);
+    }
+    if (state) {
+      countQuery = countQuery.eq('state', state);
     }
     
     const { count, error: countError } = await countQuery;
@@ -661,6 +667,7 @@ app.get('/routes/search', async (req, res) => {
       max_elevation, 
       category_id,
       tags,
+      state,
       page = 1, 
       limit = 10,
       user_id
@@ -689,6 +696,9 @@ app.get('/routes/search', async (req, res) => {
     }
     if (category_id) {
       query = query.eq('category_id', category_id);
+    }
+    if (state) {
+      query = query.eq('state', state);
     }
     if (tags) {
       // Handle array of tags
@@ -720,6 +730,9 @@ app.get('/routes/search', async (req, res) => {
     }
     if (category_id) {
       countQuery.eq('category_id', category_id);
+    }
+    if (state) {
+      countQuery.eq('state', state);
     }
     if (tags) {
       const tagArray = Array.isArray(tags) ? tags : [tags];
