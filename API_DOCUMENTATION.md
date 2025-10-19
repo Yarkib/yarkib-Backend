@@ -653,6 +653,101 @@ const fetchRouteElevation = async (routeId) => {
 };
 ```
 
+### 2.2 Get Route Coordinates (Simplified)
+Retrieves simplified coordinate data for displaying routes on a map. This endpoint returns only the essential coordinate points with standardized field names.
+
+**Data Source Priority:**
+1. Uses `route_points` (actual navigation waypoints from GPX, ~200-300 points)
+2. Falls back to `elevation_profile` (dense elevation data, ~600-800 points)
+
+The endpoint prioritizes `route_points` for cleaner, more accurate map visualization.
+
+```
+GET /routes/:id/coordinates
+```
+
+#### Path Parameters
+- `id`: Route ID (UUID)
+
+#### Response
+```json
+{
+  "route_id": "uuid",
+  "coordinates": [
+    { "latitude": 38.370958, "longitude": -77.411019 },
+    { "latitude": 38.370877, "longitude": -77.411029 },
+    { "latitude": 38.367814, "longitude": -77.41232 },
+    // ... more points (~200-300 from route_points)
+  ],
+  "start_location": {
+    "latitude": 38.370958,
+    "longitude": -77.411019
+  },
+  "end_location": {
+    "latitude": 33.019677,
+    "longitude": -96.699243
+  }
+}
+```
+
+#### Example Usage (React)
+```javascript
+const fetchRouteCoordinates = async (routeId) => {
+  try {
+    const response = await fetch(`${baseUrl}/routes/${routeId}/coordinates`);
+    const data = await response.json();
+    
+    if (!response.ok) {
+      throw new Error(data.error || 'Failed to fetch route coordinates');
+    }
+    
+    // Use coordinates array to draw route on map
+    const { coordinates, start_location, end_location } = data;
+    
+    return data;
+  } catch (error) {
+    console.error('Error fetching route coordinates:', error);
+    throw error;
+  }
+};
+```
+
+#### Example Usage (React Native with Google Maps)
+```javascript
+import MapView, { Polyline } from 'react-native-maps';
+
+const RouteMap = ({ routeId }) => {
+  const [routeData, setRouteData] = useState(null);
+  
+  useEffect(() => {
+    const loadRoute = async () => {
+      const data = await fetchRouteCoordinates(routeId);
+      setRouteData(data);
+    };
+    loadRoute();
+  }, [routeId]);
+  
+  if (!routeData) return <Text>Loading...</Text>;
+  
+  return (
+    <MapView
+      initialRegion={{
+        latitude: routeData.start_location.latitude,
+        longitude: routeData.start_location.longitude,
+        latitudeDelta: 0.5,
+        longitudeDelta: 0.5,
+      }}
+    >
+      <Polyline
+        coordinates={routeData.coordinates}
+        strokeColor="#FF0000"
+        strokeWidth={3}
+      />
+    </MapView>
+  );
+};
+```
+
 ### 3. Search Routes
 Search for routes with various filters.
 

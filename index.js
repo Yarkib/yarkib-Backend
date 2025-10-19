@@ -886,6 +886,79 @@ app.get('/routes/:id/elevation', async (req, res) => {
   }
 });
 
+// Get simplified coordinates for a route (for map display)
+app.get('/routes/:id/coordinates', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { data, error } = await supabase
+      .from('routes')
+      .select('id, elevation_profile, route_points, start_location, end_location')
+      .eq('id', id)
+      .single();
+    
+    if (error) throw error;
+    
+    if (!data) {
+      return res.status(404).json({ error: 'Route not found' });
+    }
+    
+    // Try to get coordinates from route_points first (actual navigation path), then elevation_profile
+    let coordinates = [];
+    
+    if (data.route_points && Array.isArray(data.route_points)) {
+      // Use route_points for map display (actual navigation waypoints from GPX)
+      coordinates = data.route_points.map(point => ({
+        latitude: point.latitude || point.lat,
+        longitude: point.longitude || point.lon
+      }));
+    } else if (data.elevation_profile && Array.isArray(data.elevation_profile)) {
+      // Fallback to elevation_profile if route_points not available
+      // Transform elevation_profile: lat/lon -> latitude/longitude
+      coordinates = data.elevation_profile.map(point => ({
+        latitude: point.lat,
+        longitude: point.lon
+      }));
+    } else {
+      return res.status(404).json({ error: 'Coordinates not available for this route' });
+    }
+    
+    // Determine start and end locations
+    let startLocation, endLocation;
+    
+    if (coordinates.length > 0) {
+      startLocation = {
+        latitude: coordinates[0].latitude,
+        longitude: coordinates[0].longitude
+      };
+      endLocation = {
+        latitude: coordinates[coordinates.length - 1].latitude,
+        longitude: coordinates[coordinates.length - 1].longitude
+      };
+    } else if (data.start_location && data.end_location) {
+      // Fallback to stored start/end locations
+      startLocation = {
+        latitude: data.start_location.latitude || data.start_location.lat,
+        longitude: data.start_location.longitude || data.start_location.lon
+      };
+      endLocation = {
+        latitude: data.end_location.latitude || data.end_location.lat,
+        longitude: data.end_location.longitude || data.end_location.lon
+      };
+    } else {
+      return res.status(404).json({ error: 'Location data not available for this route' });
+    }
+    
+    res.json({
+      route_id: data.id,
+      coordinates,
+      start_location: startLocation,
+      end_location: endLocation
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // Add this endpoint before the "Start server" line
 
 // USER ROUTES ENDPOINTS (User-specific route management)
@@ -2900,6 +2973,302 @@ app.get('/auth/username/check/:username', async (req, res) => {
   }
 });
 
+// WAYPOINT ENDPOINTS
+// Get major waypoints for a route with estimated reach times
+app.get('/routes/:id/major-waypoints', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { start_time } = req.query;
+    
+    console.log('[WAYPOINTS] Getting major waypoints for route:', { id, start_time });
+    
+    // Validate route ID
+    if (!isValidUUID(id)) {
+      return res.status(400).json({ error: 'Invalid route ID format' });
+    }
+    
+    // Check if route exists
+    const { data: route, error: routeError } = await supabase
+      .from('routes')
+      .select('id, name, base_driving_duration')
+      .eq('id', id)
+      .single();
+      
+    if (routeError || !route) {
+      return res.status(404).json({ error: 'Route not found' });
+    }
+    
+    // Get major waypoints (gas_station, restaurant, coffee_shop)
+    const { data: waypoints, error: waypointsError } = await supabase
+      .from('route_major_points')
+      .select('*')
+      .eq('route_id', id)
+      .in('point_type', ['gas_station', 'restaurant', 'coffee_shop'])
+      .order('base_driving_time', { ascending: true });
+    
+    if (waypointsError) throw waypointsError;
+    
+    if (!waypoints || waypoints.length === 0) {
+      console.log('[WAYPOINTS] No major waypoints found for route:', id);
+      return res.json({
+        route_id: id,
+        route_name: route.name,
+        waypoints: [],
+        major_waypoints: [], // Add this for frontend compatibility
+        message: 'No major waypoints found for this route'
+      });
+    }
+    
+    // Calculate estimated reach times
+    const startTime = start_time ? new Date(start_time) : new Date();
+    const waypointsWithTimes = calculateWaypointTimes(waypoints, startTime);
+    
+    console.log('[WAYPOINTS] Found major waypoints:', waypointsWithTimes.length);
+    console.log('[WAYPOINTS] Response structure:', {
+      route_id: id,
+      route_name: route.name,
+      start_time: startTime.toISOString(),
+      waypoints_count: waypointsWithTimes.length,
+      waypoints_sample: waypointsWithTimes.length > 0 ? waypointsWithTimes[0] : null
+    });
+    
+    res.json({
+      route_id: id,
+      route_name: route.name,
+      start_time: startTime.toISOString(),
+      waypoints: waypointsWithTimes,
+      major_waypoints: waypointsWithTimes // Add this for frontend compatibility
+    });
+  } catch (error) {
+    console.error('[WAYPOINTS] Get major waypoints error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Get all waypoints for a route with estimated reach times
+app.get('/routes/:id/all-waypoints', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { start_time } = req.query;
+    
+    console.log('[WAYPOINTS] Getting all waypoints for route:', { id, start_time });
+    
+    // Validate route ID
+    if (!isValidUUID(id)) {
+      return res.status(400).json({ error: 'Invalid route ID format' });
+    }
+    
+    // Check if route exists
+    const { data: route, error: routeError } = await supabase
+      .from('routes')
+      .select('id, name, base_driving_duration')
+      .eq('id', id)
+      .single();
+      
+    if (routeError || !route) {
+      return res.status(404).json({ error: 'Route not found' });
+    }
+    
+    // Get navigation waypoints
+    const { data: navWaypoints, error: navError } = await supabase
+      .from('route_navigation_waypoints')
+      .select('*')
+      .eq('route_id', id)
+      .order('sequence_number', { ascending: true });
+    
+    if (navError) throw navError;
+    
+    // Get major waypoints
+    const { data: majorWaypoints, error: majorError } = await supabase
+      .from('route_major_points')
+      .select('*')
+      .eq('route_id', id)
+      .order('base_driving_time', { ascending: true });
+    
+    if (majorError) throw majorError;
+    
+    if ((!navWaypoints || navWaypoints.length === 0) && (!majorWaypoints || majorWaypoints.length === 0)) {
+      console.log('[WAYPOINTS] No waypoints found for route:', id);
+      return res.json({
+        route_id: id,
+        route_name: route.name,
+        navigation_waypoints: [],
+        major_waypoints: [],
+        waypoints: [], // Add this for frontend compatibility
+        message: 'No waypoints found for this route'
+      });
+    }
+    
+    // Calculate estimated reach times
+    const startTime = start_time ? new Date(start_time) : new Date();
+    
+    const navigationWithTimes = navWaypoints ? calculateNavigationWaypointTimes(navWaypoints, startTime) : [];
+    const majorWithTimes = majorWaypoints ? calculateWaypointTimes(majorWaypoints, startTime) : [];
+    
+    console.log('[WAYPOINTS] Found waypoints - Navigation:', navigationWithTimes.length, 'Major:', majorWithTimes.length);
+    console.log('[WAYPOINTS] All waypoints response structure:', {
+      route_id: id,
+      route_name: route.name,
+      start_time: startTime.toISOString(),
+      navigation_count: navigationWithTimes.length,
+      major_count: majorWithTimes.length
+    });
+    
+    res.json({
+      route_id: id,
+      route_name: route.name,
+      start_time: startTime.toISOString(),
+      navigation_waypoints: navigationWithTimes,
+      major_waypoints: majorWithTimes,
+      waypoints: [...navigationWithTimes, ...majorWithTimes] // Combined for frontend compatibility
+    });
+  } catch (error) {
+    console.error('[WAYPOINTS] Get all waypoints error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Helper function to calculate waypoint times with stop durations
+function calculateWaypointTimes(waypoints, startTime) {
+  let currentTime = new Date(startTime);
+  let cumulativeStopTime = 0;
+  
+  return waypoints.map(waypoint => {
+    // Calculate driving time from start (including previous stops)
+    const drivingTimeFromStart = waypoint.base_driving_time;
+    const totalTimeToWaypoint = drivingTimeFromStart + cumulativeStopTime;
+    
+    // Calculate estimated arrival time
+    const arrivalTime = new Date(startTime.getTime() + totalTimeToWaypoint * 60000); // Convert minutes to milliseconds
+    
+    console.log('[CALC TIME] Waypoint:', waypoint.name, {
+      startTime: startTime.toISOString(),
+      totalTimeToWaypoint,
+      arrivalTime: arrivalTime.toISOString(),
+      isValid: !isNaN(arrivalTime.getTime())
+    });
+    
+    // Add stop duration to cumulative time for next waypoints
+    cumulativeStopTime += waypoint.stop_duration;
+    
+    return {
+      ...waypoint,
+      estimated_arrival_time: arrivalTime.toISOString(),
+      estimated_arrival_time_formatted: formatTime(arrivalTime),
+      total_time_from_start: totalTimeToWaypoint,
+      driving_time_from_start: drivingTimeFromStart,
+      stop_duration: waypoint.stop_duration
+    };
+  });
+}
+
+// Helper function to calculate navigation waypoint times (no stop durations)
+function calculateNavigationWaypointTimes(waypoints, startTime) {
+  return waypoints.map(waypoint => {
+    // Calculate driving time from start
+    const drivingTimeFromStart = waypoint.base_driving_time;
+    
+    // Calculate estimated arrival time
+    const arrivalTime = new Date(startTime.getTime() + drivingTimeFromStart * 60000); // Convert minutes to milliseconds
+    
+    console.log('[CALC NAV TIME] Waypoint sequence:', waypoint.sequence_number, {
+      startTime: startTime.toISOString(),
+      drivingTimeFromStart,
+      arrivalTime: arrivalTime.toISOString(),
+      isValid: !isNaN(arrivalTime.getTime())
+    });
+    
+    return {
+      ...waypoint,
+      estimated_arrival_time: arrivalTime.toISOString(),
+      estimated_arrival_time_formatted: formatTime(arrivalTime),
+      total_time_from_start: drivingTimeFromStart,
+      driving_time_from_start: drivingTimeFromStart
+    };
+  });
+}
+
+// Helper function to format time for display
+function formatTime(date) {
+  try {
+    // Ensure we have a valid date
+    if (!date || isNaN(date.getTime())) {
+      console.error('[FORMAT TIME] Invalid date:', date);
+      return 'Invalid Time';
+    }
+    
+    // Get hours and minutes
+    const hours = date.getHours();
+    const minutes = date.getMinutes();
+    
+    // Format to 12-hour time
+    const hour12 = hours === 0 ? 12 : hours > 12 ? hours - 12 : hours;
+    const ampm = hours >= 12 ? 'PM' : 'AM';
+    const formatted = `${hour12}:${minutes.toString().padStart(2, '0')} ${ampm}`;
+    
+    console.log('[FORMAT TIME] Input date:', date, 'Formatted:', formatted);
+    return formatted;
+  } catch (error) {
+    console.error('[FORMAT TIME] Error formatting time:', error, 'Date:', date);
+    return 'Invalid Time';
+  }
+}
+
+// Test endpoint to verify waypoint functionality
+app.get('/test/waypoints/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    console.log('[TEST] Testing waypoints for route:', id);
+    
+    // Test major waypoints endpoint
+    const majorResponse = await fetch(`http://localhost:${port}/routes/${id}/major-waypoints`);
+    const majorData = await majorResponse.json();
+    
+    // Test all waypoints endpoint
+    const allResponse = await fetch(`http://localhost:${port}/routes/${id}/all-waypoints`);
+    const allData = await allResponse.json();
+    
+    res.json({
+      message: 'Waypoint endpoints test',
+      route_id: id,
+      major_waypoints_status: majorResponse.status,
+      major_waypoints_data: majorData,
+      all_waypoints_status: allResponse.status,
+      all_waypoints_data: allData
+    });
+  } catch (error) {
+    console.error('[TEST] Waypoint test error:', error);
+    res.status(500).json({ error: 'Test failed', details: error.message });
+  }
+});
+
+// Test time formatting
+app.get('/test/time-format', (req, res) => {
+  try {
+    const now = new Date();
+    const testTimes = [
+      now,
+      new Date(now.getTime() + 30 * 60000), // +30 minutes
+      new Date(now.getTime() + 120 * 60000), // +2 hours
+      new Date(now.getTime() + 480 * 60000), // +8 hours
+    ];
+    
+    const formattedTimes = testTimes.map(time => ({
+      input: time.toISOString(),
+      formatted: formatTime(time),
+      isValid: !isNaN(time.getTime())
+    }));
+    
+    res.json({
+      message: 'Time formatting test',
+      test_times: formattedTimes
+    });
+  } catch (error) {
+    console.error('[TEST] Time format test error:', error);
+    res.status(500).json({ error: 'Test failed', details: error.message });
+  }
+});
+
 // Start server
 app.listen(port, '0.0.0.0', () => {
   console.log(`
@@ -2921,7 +3290,12 @@ app.listen(port, '0.0.0.0', () => {
      - /routes (List all routes)
      - /routes/:id (Get route details)
      - /routes/:id/elevation (Get route elevation profile)
+     - /routes/:id/coordinates (Get simplified coordinates for map display)
      - /routes/search (Search routes with elevation filters)
+     - /routes/:id/major-waypoints (Get major waypoints with estimated times)
+     - /routes/:id/all-waypoints (Get all waypoints with estimated times)
+     - /test/waypoints/:id (Test waypoint endpoints)
+     - /test/time-format (Test time formatting)
      
   👤 User Routes Endpoints:
      - POST /user/routes/save (Save a route)

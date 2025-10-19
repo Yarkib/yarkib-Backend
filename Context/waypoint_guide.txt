@@ -1,0 +1,327 @@
+# Route and Waypoint Feature Backend Development Guide
+
+## 1. Database Schema
+
+### Routes Table
+```sql
+CREATE TABLE routes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name TEXT NOT NULL,
+    description TEXT,
+    distance NUMERIC NOT NULL, -- kilometers
+    duration INTEGER NOT NULL, -- minutes
+    difficulty TEXT CHECK (difficulty IN ('easy', 'intermediate', 'hard')),
+    elevation_gain INTEGER, -- meters
+    max_elevation INTEGER, -- meters
+    start_point_name TEXT,
+    end_point_name TEXT,
+    elevation_profile JSONB,
+    base_driving_duration INTEGER, -- minutes without stops
+    category_id UUID REFERENCES categories(id),
+    images TEXT[],
+    rating NUMERIC DEFAULT 0,
+    review_count INTEGER DEFAULT 0,
+    tags TEXT[],
+    gpx_file_url TEXT,
+    google_maps_url TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+```
+
+### Route Navigation Waypoints Table
+```sql
+CREATE TABLE route_navigation_waypoints (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    route_id UUID NOT NULL REFERENCES routes(id) ON DELETE CASCADE,
+    sequence_number INTEGER NOT NULL,
+    lat NUMERIC NOT NULL,
+    lon NUMERIC NOT NULL,
+    distance_from_start NUMERIC NOT NULL, -- kilometers
+    base_driving_time INTEGER NOT NULL, -- minutes from start
+    google_maps_waypoint_url TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+```
+
+### Route Major Points Table
+```sql
+CREATE TABLE route_major_points (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    route_id UUID NOT NULL REFERENCES routes(id) ON DELETE CASCADE,
+    point_type TEXT NOT NULL CHECK (point_type IN ('gas_station', 'restaurant', 'coffee_shop', 'scenic_point', 'rest_area', 'custom')),
+    name TEXT NOT NULL,
+    description TEXT,
+    lat NUMERIC NOT NULL,
+    lon NUMERIC NOT NULL,
+    distance_from_start NUMERIC NOT NULL, -- kilometers
+    base_driving_time INTEGER NOT NULL, -- minutes from start
+    stop_duration INTEGER NOT NULL, -- minutes
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+```
+
+### Categories Table
+```sql
+CREATE TABLE categories (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name TEXT NOT NULL,
+    description TEXT,
+    icon TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+```
+
+### Relationships
+- Routes → Categories (Many-to-One)
+- Routes → Route Navigation Waypoints (One-to-Many)
+- Routes → Route Major Points (One-to-Many)
+
+## 2. Data Models
+
+### Route Entity
+```typescript
+interface Route {
+  id: string;
+  name: string;
+  description?: string;
+  distance: number; // kilometers
+  duration: number; // minutes (total time including stops)
+  difficulty: 'easy' | 'intermediate' | 'hard';
+  elevation_gain?: number; // meters
+  max_elevation?: number; // meters
+  start_point_name?: string;
+  end_point_name?: string;
+  elevation_profile?: Record<string, unknown>;
+  base_driving_duration?: number; // minutes (driving time without stops)
+  category_id?: string;
+  images?: string[];
+  rating: number;
+  review_count: number;
+  tags?: string[];
+  gpx_file_url?: string;
+  google_maps_url?: string;
+  created_at: string;
+  updated_at: string;
+}
+```
+
+### Navigation Waypoint Entity
+```typescript
+interface NavigationWaypoint {
+  id: string;
+  route_id: string;
+  sequence_number: number;
+  lat: number;
+  lon: number;
+  distance_from_start: number; // kilometers
+  base_driving_time: number; // minutes from start
+  google_maps_waypoint_url?: string;
+  created_at: string;
+}
+```
+
+### Major Point Entity
+```typescript
+interface MajorPoint {
+  id: string;
+  route_id: string;
+  point_type: 'gas_station' | 'restaurant' | 'coffee_shop' | 'scenic_point' | 'rest_area' | 'custom';
+  name: string;
+  description?: string;
+  lat: number;
+  lon: number;
+  distance_from_start: number; // kilometers
+  base_driving_time: number; // minutes from start
+  stop_duration: number; // minutes
+  created_at: string;
+}
+```
+
+## 3. Existing APIs/Endpoints
+
+### Routes API
+- `GET /routes` - Fetch all routes with pagination
+- `GET /routes/:id` - Fetch a specific route with related waypoints
+- `POST /routes` - Create a new route with waypoints
+- `PATCH /routes/:id` - Update an existing route and its waypoints
+- `DELETE /routes/:id` - Delete a route and all related waypoints
+
+### Waypoints API
+- `GET /routes/:id/navigation-waypoints` - Fetch navigation waypoints for a route
+- `GET /routes/:id/major-points` - Fetch major points for a route
+- `POST /routes/:id/navigation-waypoints` - Add navigation waypoints to a route
+- `POST /routes/:id/major-points` - Add major points to a route
+- `DELETE /routes/:id/navigation-waypoints` - Delete all navigation waypoints for a route
+- `DELETE /routes/:id/major-points` - Delete all major points for a route
+
+## 4. Business Logic/Rules
+
+### Route Creation and Update Rules
+1. **Distance Calculation**: Distance is calculated using the Haversine formula for route segments
+2. **Duration Calculation**: 
+   - Base driving duration is calculated using Mapbox Matrix API
+   - Total duration includes stop durations at major points
+3. **Waypoint Processing**:
+   - Waypoints are identified using Mapbox Search Box API
+   - Manual corrections are stored for future reference
+   - Categories are normalized to: gas_station, restaurant, coffee_shop, scenic_point, rest_area, custom
+
+### Category Handling
+1. **Supported Categories**:
+   - Gas Station (10 min stop duration)
+   - Restaurant (60 min stop duration)
+   - Coffee Shop (15 min stop duration)
+   - Scenic Point (30 min stop duration)
+   - Rest Area (30 min stop duration)
+   - Custom (user-defined stop duration)
+
+2. **Category Identification**:
+   - Uses Mapbox Search Box API for POI categorization
+   - Falls back to name-based matching for known establishments
+   - Allows manual category assignment in UI
+
+### Time/Duration Calculations
+1. **Driving Time**:
+   - Calculated using Mapbox Matrix API for accurate travel times
+   - Fallback to Haversine distance with estimated speeds when API unavailable
+2. **Stop Duration**:
+   - Gas Station: 10 minutes
+   - Restaurant: 60 minutes
+   - Coffee Shop: 15 minutes
+   - Scenic Point: 30 minutes
+   - Rest Area: 30 minutes
+   - Custom: User-defined
+
+## 5. Example Data
+
+### Sample Route
+```json
+{
+  "id": "ed2a9cdc-3db4-4a3b-8240-9c56ad46f8bf",
+  "name": "Mountain Loop Trail",
+  "description": "Scenic mountain route with multiple stops",
+  "distance": 25.7,
+  "duration": 180,
+  "difficulty": "intermediate",
+  "elevation_gain": 850,
+  "max_elevation": 1250,
+  "start_point_name": "Trailhead Parking",
+  "end_point_name": "Visitor Center",
+  "base_driving_duration": 90,
+  "category_id": "a1b2c3d4-e5f6-7890-g1h2-i3j4k5l6m7n8",
+  "images": [
+    "https://example.com/image1.jpg",
+    "https://example.com/image2.jpg"
+  ],
+  "rating": 4.5,
+  "review_count": 24,
+  "tags": ["mountain", "scenic", "family-friendly"],
+  "gpx_file_url": "https://example.com/route.gpx",
+  "google_maps_url": "https://maps.google.com/maps?...",
+  "created_at": "2023-06-15T10:30:00Z",
+  "updated_at": "2023-06-15T10:30:00Z"
+}
+```
+
+### Sample Navigation Waypoints
+```json
+[
+  {
+    "id": "f1e2d3c4-b5a6-9870-z9y8-x7w6v5u4t3s2",
+    "route_id": "ed2a9cdc-3db4-4a3b-8240-9c56ad46f8bf",
+    "sequence_number": 1,
+    "lat": 37.264746,
+    "lon": -80.019449,
+    "distance_from_start": 0,
+    "base_driving_time": 0,
+    "google_maps_waypoint_url": "https://maps.google.com/maps?...",
+    "created_at": "2023-06-15T10:30:00Z"
+  },
+  {
+    "id": "a1b2c3d4-e5f6-7890-g1h2-i3j4k5l6m7n8",
+    "route_id": "ed2a9cdc-3db4-4a3b-8240-9c56ad46f8bf",
+    "sequence_number": 2,
+    "lat": 37.279135,
+    "lon": -80.034998,
+    "distance_from_start": 2.3,
+    "base_driving_time": 8,
+    "google_maps_waypoint_url": "https://maps.google.com/maps?...",
+    "created_at": "2023-06-15T10:30:00Z"
+  }
+]
+```
+
+### Sample Major Points
+```json
+[
+  {
+    "id": "c1d2e3f4-a5b6-8790-h1i2-j3k4l5m6n7o8",
+    "route_id": "ed2a9cdc-3db4-4a3b-8240-9c56ad46f8bf",
+    "point_type": "restaurant",
+    "name": "Sakura Japanese Steakhouse",
+    "description": "Authentic Japanese cuisine with hibachi cooking",
+    "lat": 37.264746,
+    "lon": -80.019449,
+    "distance_from_start": 2.3,
+    "base_driving_time": 8,
+    "stop_duration": 60,
+    "created_at": "2023-06-15T10:30:00Z"
+  },
+  {
+    "id": "d1e2f3g4-b5c6-9801-i2j3-k4l5m6n7o8p9",
+    "route_id": "ed2a9cdc-3db4-4a3b-8240-9c56ad46f8bf",
+    "point_type": "gas_station",
+    "name": "Speedway",
+    "description": "Convenience store and fuel station",
+    "lat": 37.279135,
+    "lon": -80.034998,
+    "distance_from_start": 5.7,
+    "base_driving_time": 15,
+    "stop_duration": 10,
+    "created_at": "2023-06-15T10:30:00Z"
+  }
+]
+```
+
+## 6. Specific Requirements
+
+### Backend-Frontend Interaction Considerations
+
+1. **Data Consistency**:
+   - All time values should be stored in minutes as integers
+   - All distance values should be stored in kilometers as decimals
+   - Coordinate values should be stored with at least 6 decimal places for precision
+
+2. **API Response Format**:
+   - Routes should include related waypoints in a single response when requested
+   - Pagination should be implemented for routes list endpoints
+   - Error responses should follow a consistent format with descriptive messages
+
+3. **Performance Considerations**:
+   - Implement database indexing on frequently queried fields (route_id, point_type, etc.)
+   - Consider caching for frequently accessed routes
+   - Optimize waypoint queries with proper JOINs and indexing
+
+4. **Security**:
+   - Implement proper authentication and authorization for route management
+   - Validate all input data to prevent injection attacks
+   - Sanitize user-provided content (names, descriptions)
+
+5. **File Storage**:
+   - GPX files and images should be stored in cloud storage (e.g., Supabase Storage)
+   - Public URLs should be generated for direct access to files
+   - Implement proper file size limits and validation
+
+6. **Mapbox Integration**:
+   - Store Mapbox API responses with appropriate caching to reduce API calls
+   - Implement rate limiting for Mapbox API requests
+   - Provide fallback mechanisms when Mapbox services are unavailable
+
+7. **Data Validation**:
+   - Validate coordinate ranges (latitude: -90 to 90, longitude: -180 to 180)
+   - Ensure required fields are present for route creation
+   - Validate category values against allowed enum values
+
+This comprehensive guide should provide all necessary information for backend development of the route and waypoint feature, ensuring alignment with the existing admin panel functionality and supporting effective API creation for the app feature.
